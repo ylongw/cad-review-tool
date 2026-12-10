@@ -1,0 +1,8 @@
+{
+  "host": "0.0.0.0",
+  "port": 8766,
+  "projects_root": "./projects",
+  "cache_dir": "./.cad_cache",
+  "cad_bin": "",
+  "auth_token": ""
+}

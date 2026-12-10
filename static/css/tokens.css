@@ -1,0 +1,216 @@
+/* Design tokens, light/dark color-scheme cascade, touch target sizing, and scrollbar styling */
+:root {
+  color-scheme: light dark;
+
+  --bg-l: #f1f3f6;
+  --bg-d: #0c0e13;
+  --surface-l: #ffffff;
+  --surface-d: #141821;
+  --surface-2-l: #eef1f5;
+  --surface-2-d: #1c222e;
+  --surface-3-l: #e2e6ee;
+  --surface-3-d: #262e3d;
+  --border-l: rgba(15, 23, 42, 0.11);
+  --border-d: rgba(255, 255, 255, 0.09);
+  --border-strong-l: rgba(15, 23, 42, 0.2);
+  --border-strong-d: rgba(255, 255, 255, 0.19);
+  --text-l: #111827;
+  --text-d: #eef2f7;
+  --muted-l: #556070;
+  --muted-d: #909bad;
+
+  --brand-l: #0066dc;
+  --brand-d: #3da0ff;
+  --brand-fg-l: #ffffff;
+  --brand-fg-d: #051324;
+  --pin-l: #0d99ff;
+  --pin-d: #38a5ff;
+  --pin-draft-l: #7c3aed;
+  --pin-draft-d: #a78bfa;
+  --measure-l: #d97706;
+  --measure-d: #fbbf24;
+  --danger-l: #d92d20;
+  --danger-d: #ff6b6b;
+  --ok-l: #16a34a;
+  --ok-d: #34d399;
+
+  --scrollbar-thumb-l: #94a3b8;
+  --scrollbar-thumb-d: #4b5568;
+  --scrollbar-track-l: transparent;
+  --scrollbar-track-d: transparent;
+
+  /* Light defaults + fallback for browsers without light-dark() */
+  --bg: var(--bg-l);
+  --surface: var(--surface-l);
+  --surface-2: var(--surface-2-l);
+  --surface-3: var(--surface-3-l);
+  --border: var(--border-l);
+  --border-strong: var(--border-strong-l);
+  --text: var(--text-l);
+  --muted: var(--muted-l);
+  --brand: var(--brand-l);
+  --brand-fg: var(--brand-fg-l);
+  --pin: var(--pin-l);
+  --pin-draft: var(--pin-draft-l);
+  --measure: var(--measure-l);
+  --danger: var(--danger-l);
+  --ok: var(--ok-l);
+  --scrollbar-thumb: var(--scrollbar-thumb-l);
+  --scrollbar-track: var(--scrollbar-track-l);
+
+  --topbar-h: 48px;
+  --target-size: 28px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  accent-color: var(--brand);
+}
+
+/* Map <meta name="color-scheme"> override back to :root per dark-mode-toggle guidance */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: var(--bg-d);
+    --surface: var(--surface-d);
+    --surface-2: var(--surface-2-d);
+    --surface-3: var(--surface-3-d);
+    --border: var(--border-d);
+    --border-strong: var(--border-strong-d);
+    --text: var(--text-d);
+    --muted: var(--muted-d);
+    --brand: var(--brand-d);
+    --brand-fg: var(--brand-fg-d);
+    --pin: var(--pin-d);
+    --pin-draft: var(--pin-draft-d);
+    --measure: var(--measure-d);
+    --danger: var(--danger-d);
+    --ok: var(--ok-d);
+    --scrollbar-thumb: var(--scrollbar-thumb-d);
+    --scrollbar-track: var(--scrollbar-track-d);
+  }
+}
+
+@supports (color: light-dark(white, black)) {
+  :root {
+    --bg: light-dark(var(--bg-l), var(--bg-d));
+    --surface: light-dark(var(--surface-l), var(--surface-d));
+    --surface-2: light-dark(var(--surface-2-l), var(--surface-2-d));
+    --surface-3: light-dark(var(--surface-3-l), var(--surface-3-d));
+    --border: light-dark(var(--border-l), var(--border-d));
+    --border-strong: light-dark(var(--border-strong-l), var(--border-strong-d));
+    --text: light-dark(var(--text-l), var(--text-d));
+    --muted: light-dark(var(--muted-l), var(--muted-d));
+    --brand: light-dark(var(--brand-l), var(--brand-d));
+    --brand-fg: light-dark(var(--brand-fg-l), var(--brand-fg-d));
+    --pin: light-dark(var(--pin-l), var(--pin-d));
+    --pin-draft: light-dark(var(--pin-draft-l), var(--pin-draft-d));
+    --measure: light-dark(var(--measure-l), var(--measure-d));
+    --danger: light-dark(var(--danger-l), var(--danger-d));
+    --ok: light-dark(var(--ok-l), var(--ok-d));
+    --scrollbar-thumb: light-dark(var(--scrollbar-thumb-l), var(--scrollbar-thumb-d));
+    --scrollbar-track: light-dark(var(--scrollbar-track-l), var(--scrollbar-track-d));
+  }
+}
+
+/* WCAG 2.5.5 touch targets >= 44px on coarse pointers (iPad mini / iPhone) */
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+}
+
+[hidden] {
+  display: none !important;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--text);
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3 {
+  margin: 0;
+  text-wrap: balance;
+}
+
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+:where(a, code) {
+  overflow-wrap: anywhere;
+}
+
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid CanvasText;
+  outline-offset: 2px;
+}
+
+:where(button, a.btn, input:not([type="checkbox"]), select, textarea) {
+  min-block-size: var(--target-size);
+  min-inline-size: var(--target-size);
+}
+
+/* Standard scrollbars with safe legacy WebKit fallback inside @supports not */
+.scroller {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+
+@supports not (scrollbar-color: auto) {
+  .scroller {
+    scrollbar-width: auto;
+  }
+  .scroller::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .scroller::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+  .scroller::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Pure-CSS theme toggle icon switching */
+.theme-icon-light { display: none; }
+.theme-icon-dark { display: inline-flex; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-icon-light { display: inline-flex; }
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-icon-dark { display: none; }
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-icon-light { display: inline-flex; }
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-icon-dark { display: none; }

@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem("cad-review-color-scheme");
+      if (saved === "light" || saved === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch (_) {}
+  </script>
+  <title>3D CAD 局域网审阅台 · cad-review-tool</title>
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/layout.css">
+  <link rel="stylesheet" href="/static/css/viewport.css">
+  <link rel="stylesheet" href="/static/css/components.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/static/vendor/three/build/three.module.js",
+        "three/addons/": "/static/vendor/three/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="drawerToggleBtn" class="icon-btn mobile-only" type="button" aria-label="展开或收起项目列表">
+        <span aria-hidden="true">☰</span>
+      </button>
+      <button id="leftCollapseBtn" class="icon-btn desktop-only" type="button" title="折叠/展开左侧目录 ([)" aria-label="折叠或展开左侧项目列表">
+        <span aria-hidden="true">◧</span>
+      </button>
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <h1>3D CAD 审阅台</h1>
+      </a>
+    </div>
+
+    <div class="topbar-center">
+      <div class="mode-switcher" role="group" aria-label="3D 交互模式">
+        <button id="modeOrbitBtn" class="mode-btn active" type="button" data-mode="orbit" title="自由旋转浏览 (V)">
+          <span aria-hidden="true">🔄</span><span>浏览</span>
+        </button>
+        <button id="modePinBtn" class="mode-btn" type="button" data-mode="pin" title="点选 3D 表面打点标注 (P)">
+          <span aria-hidden="true">📍</span><span>3D 标记</span>
+        </button>
+        <button id="modeMeasureBtn" class="mode-btn" type="button" data-mode="measure" title="两点精确测距 (M)">
+          <span aria-hidden="true">📏</span><span>测距</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <button id="lanInfoBtn" class="btn compact" type="button" title="局域网访问地址（iPad / 手机）">
+        <span aria-hidden="true">📡</span><span class="desktop-only">局域网</span>
+      </button>
+      <button id="rescanBtn" class="icon-btn" type="button" title="重新扫描项目目录 (R)" aria-label="重新扫描项目目录">
+        <span aria-hidden="true">↻</span>
+      </button>
+      <button id="themeToggleBtn" class="icon-btn" type="button" aria-label="切换深色或浅色主题" title="切换浅色/深色主题">
+        <span class="theme-icon-light" aria-hidden="true">☀️</span>
+        <span class="theme-icon-dark" aria-hidden="true">🌙</span>
+      </button>
+      <button id="rightCollapseBtn" class="icon-btn" type="button" title="折叠/展开右侧批注栏 (])" aria-label="折叠或展开右侧批注面板">
+        <span aria-hidden="true">◨</span>
+        <span id="topbarNotesBadge" class="pill-badge accent">0</span>
+      </button>
+    </div>
+  </header>
+
+  <div id="studioShell" class="studio-shell">
+    <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
+
+    <!-- Left Rail: Projects & 3D Models -->
+    <aside class="left-rail" aria-label="项目与模型列表">
+      <div class="rail-header">
+        <h2>项目与模型</h2>
+        <span id="projectCountBadge" class="pill-badge">0</span>
+      </div>
+      <div class="rail-search">
+        <input id="searchInput" type="search" placeholder="搜索项目或 STEP / STL / GLB…" aria-label="搜索项目或模型">
+        <div id="sectionChips" class="section-chips" role="group" aria-label="目录分组筛选"></div>
+      </div>
+      <div id="projectsTree" class="rail-scroll scroller"></div>
+    </aside>
+
+    <!-- Center Stage: Interactive 3D CAD Viewport -->
+    <main class="workspace-main">
+      <div class="stage-bar">
+        <div class="stage-title-group">
+          <span id="stageProjectCrumb" class="crumb">选择模型</span>
+          <span class="crumb-sep" aria-hidden="true">/</span>
+          <span id="stageModelTitle" class="stage-title">未加载</span>
+        </div>
+        <div class="stage-right-group">
+          <span id="stageBoundsBadge" class="pill-badge" hidden>—</span>
+          <a id="downloadModelBtn" class="btn compact" href="#" hidden>
+            <span aria-hidden="true">⬇</span><span>下载原文件</span>
+          </a>
+        </div>
+      </div>
+
+      <section id="viewportStage" class="viewport-stage mode-orbit" aria-label="3D 模型审阅画布">
+        <div id="viewportCanvasHost" class="viewport-canvas-host"></div>
+        <div id="pinOverlayLayer" class="pin-overlay-layer"></div>
+        <div id="stageModeHint" class="stage-mode-hint" hidden></div>
+        <div id="coordHud" class="coord-hud" hidden>
+          <span id="coordHudXYZ">X 0.0 · Y 0.0 · Z 0.0 mm</span>
+          <span id="coordHudPart" class="coord-part"></span>
+        </div>
+        <div id="stageLoading" class="stage-overlay-msg" hidden>
+          <div class="spinner" aria-hidden="true"></div>
+          <p id="stageLoadingText">正在解析并加载 3D 模型…</p>
+        </div>
+        <div id="stageEmpty" class="stage-overlay-msg">
+          <p>从左侧选择一个 <strong>STEP / GLB / STL</strong> 模型开始审阅</p>
+          <p style="font-size:0.8rem;color:var(--muted);">支持 iPad / 手机触控旋转缩放 · 点击「📍 3D 标记」落点记录精确毫米坐标</p>
+        </div>
+      </section>
+
+      <!-- Bottom Camera & Shading Bar -->
+      <div class="viewport-toolbar" role="toolbar" aria-label="3D 视角与显示工具栏">
+        <div class="toolbar-group">
+          <button class="btn compact" type="button" data-cam="iso" title="等轴测视图 (1)">等轴</button>
+          <button class="btn compact" type="button" data-cam="front" title="前视图 (2)">前</button>
+          <button class="btn compact" type="button" data-cam="right" title="右视图 (3)">右</button>
+          <button class="btn compact" type="button" data-cam="top" title="顶视图 (4)">顶</button>
+          <button class="btn compact" type="button" data-cam="back" title="后视图 (5)">后</button>
+          <button class="btn compact" type="button" data-cam="fit" title="重置缩放居中 (F)">居中</button>
+        </div>
+        <div class="toolbar-group">
+          <button id="edgesToggleBtn" class="btn compact active-toggle" type="button" title="显示轮廓线">轮廓线</button>
+          <button id="xrayToggleBtn" class="btn compact" type="button" title="半透明 X 光透视内部结构">透视</button>
+          <button id="wireToggleBtn" class="btn compact" type="button" title="线框模式">线框</button>
+          <button id="gridToggleBtn" class="btn compact active-toggle" type="button" title="显示毫米网格与坐标轴">网格</button>
+          <button id="pinsVisibleBtn" class="btn compact active-toggle" type="button" title="显示/隐藏 3D 图钉">图钉</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Right Rail: 3D Pin Annotations / Parts Tree / Previews -->
+    <aside class="right-rail" aria-label="批注与零件检查器">
+      <div class="insp-tabs" role="tablist" aria-label="右侧面板切换">
+        <button class="insp-tab active" type="button" role="tab" aria-selected="true" data-insp="notes">
+          <span>3D 批注</span>
+          <span id="notesBadge" class="pill-badge accent">0</span>
+        </button>
+        <button class="insp-tab" type="button" role="tab" aria-selected="false" data-insp="parts">
+          <span>零件树</span>
+          <span id="partsBadge" class="pill-badge">0</span>
+        </button>
+        <button class="insp-tab" type="button" role="tab" aria-selected="false" data-insp="previews">
+          <span>预览图</span>
+          <span id="previewsBadge" class="pill-badge">0</span>
+        </button>
+      </div>
+
+      <!-- Tab 1: 3D Annotations -->
+      <div id="inspPanel-notes" class="insp-panel">
+        <form id="noteForm" class="composer-box">
+          <div id="draftPinBanner" class="draft-pin-banner" hidden>
+            <div class="draft-pin-info">
+              <span id="draftPinCoords" class="draft-pin-coords">@ (0.0, 0.0, 0.0) mm</span>
+              <span id="draftPinPart" style="color:var(--muted);"></span>
+            </div>
+            <button id="clearDraftPinBtn" class="text-action-btn" type="button" title="清除当前选点">清除</button>
+          </div>
+
+          <div id="tagSelector" class="tag-row" role="group" aria-label="批注分类标签"></div>
+
+          <textarea id="noteInput" class="note-textarea" rows="3" placeholder="先点顶部「📍 3D 标记」在模型上轻点选点，再输入修改意见（Cmd/Ctrl+Enter 保存）…"></textarea>
+
+          <div class="composer-actions">
+            <button id="quickPickPinBtn" class="btn compact" type="button">📍 模型选点</button>
+            <button id="saveNoteBtn" class="btn primary compact" type="submit">保存批注</button>
+          </div>
+        </form>
+
+        <div class="notes-toolbar">
+          <span id="notesSummaryText" style="font-size:0.76rem;color:var(--muted);">点击批注坐标可飞回视角</span>
+          <div style="display:inline-flex;gap:0.28rem;">
+            <button id="copyOpenNotesBtn" class="btn primary compact" type="button" title="一键复制全部批注（含三维毫米坐标与零件名）粘贴给 AI">📋 复制给 AI</button>
+          </div>
+        </div>
+
+        <ol id="notesList" class="notes-list scroller"></ol>
+      </div>
+
+      <!-- Tab 2: Parts Visibility Tree -->
+      <div id="inspPanel-parts" class="insp-panel" hidden>
+        <div class="parts-toolbar">
+          <span style="font-size:0.76rem;color:var(--muted);">可隐藏外部零件检查内部结构</span>
+          <button id="showAllPartsBtn" class="btn compact" type="button">全部显示</button>
+        </div>
+        <ul id="partsList" class="parts-list scroller"></ul>
+      </div>
+
+      <!-- Tab 3: Static Rendered Previews -->
+      <div id="inspPanel-previews" class="insp-panel" hidden>
+        <div id="previewsGrid" class="previews-grid scroller"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- LAN Connection Info Dialog (Light-Dismiss) -->
+  <dialog id="lanDialog" class="modal-dialog" closedby="any" aria-labelledby="lanDialogTitle">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h2 id="lanDialogTitle">局域网访问地址（iPad / 手机）</h2>
+        <button class="btn compact" type="button" data-close-dialog>关闭</button>
+      </div>
+      <p style="font-size:0.83rem;color:var(--muted);">
+        确保 iPad mini / 手机与当前 MacBook 处于同一 Wi-Fi（或 Tailscale 组网），在 Safari 打开下方任意地址即可直接审阅 3D 模型并保存批注：
+      </p>
+      <ul id="lanUrlList" class="lan-url-list"></ul>
+      <p id="lanConverterStatus" style="font-size:0.78rem;color:var(--muted);"></p>
+    </div>
+  </dialog>
+
+  <!-- HTTP LAN iPad Safari Clipboard Fallback Dialog -->
+  <dialog id="copyFallbackDialog" class="modal-dialog" closedby="any" aria-labelledby="copyFallbackTitle">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h2 id="copyFallbackTitle">手动全选复制给 AI</h2>
+        <button class="btn compact" type="button" data-close-dialog>关闭</button>
+      </div>
+      <p style="font-size:0.8rem;color:var(--muted);">当前浏览器限制自动写入剪贴板，请直接点击文本框全选复制：</p>
+      <textarea id="copyFallbackText" class="note-textarea" rows="8" readonly></textarea>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/static/js/main.js"></script>
+</body>
+</html>

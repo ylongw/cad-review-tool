@@ -1,0 +1,233 @@
+/* 3D WebGL CAD Viewport, Floating HUD, Projected 3D Pin Badges & Distance Ruler */
+
+.viewport-stage {
+  position: relative;
+  flex: 1;
+  min-block-size: 320px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: radial-gradient(circle at 50% 38%, rgba(59, 130, 246, 0.08), transparent 65%), var(--surface);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.viewport-canvas-host {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+}
+
+.viewport-canvas-host:active {
+  cursor: grabbing;
+}
+
+.viewport-stage.mode-pin .viewport-canvas-host,
+.viewport-stage.mode-measure .viewport-canvas-host {
+  cursor: crosshair;
+}
+
+/* Projected 3D Pin HTML Overlay Layer */
+.pin-overlay-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 6;
+}
+
+.pin-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 26px;
+  min-block-size: 26px;
+  padding: 0 6px;
+  border-radius: 999px 999px 999px 3px;
+  border: 2px solid #ffffff;
+  background: var(--pin);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 0.74rem;
+  font-weight: 700;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  will-change: transform;
+  transition: scale 120ms ease, background-color 120ms ease;
+}
+
+@media (pointer: coarse) {
+  .pin-marker {
+    min-inline-size: 34px;
+    min-block-size: 34px;
+    font-size: 0.82rem;
+  }
+}
+
+.pin-marker.occluded {
+  opacity: 0.35;
+  border-style: dashed;
+}
+
+.pin-marker.active {
+  background: #f97316;
+  scale: 1.18;
+  z-index: 12;
+}
+
+.pin-marker.resolved {
+  background: var(--ok);
+  opacity: 0.72;
+}
+
+.pin-marker.draft {
+  background: var(--pin-draft);
+  z-index: 14;
+  animation: pulseDraft 1.6s ease-in-out infinite;
+}
+
+.pin-marker.measure-pt {
+  background: var(--measure);
+  color: #111827;
+  border-color: #111827;
+  border-radius: 999px;
+  z-index: 13;
+}
+
+.measure-pill-overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.88);
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.6);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 650;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  z-index: 13;
+}
+
+@keyframes pulseDraft {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(124, 58, 237, 0.55), 0 3px 10px rgba(0, 0, 0, 0.35); }
+  50% { box-shadow: 0 0 0 8px rgba(124, 58, 237, 0), 0 3px 10px rgba(0, 0, 0, 0.35); }
+}
+
+/* Floating Mode Banner (top-center of 3D stage) */
+.stage-mode-hint {
+  position: absolute;
+  inset-block-start: 0.65rem;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #f8fafc;
+  font-size: 0.78rem;
+  font-weight: 550;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  white-space: nowrap;
+  max-inline-size: calc(100% - 2rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Live 3D Coordinate Readout Pill (bottom-left of stage) */
+.coord-hud {
+  position: absolute;
+  inset-block-end: 0.65rem;
+  inset-inline-start: 0.65rem;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.28rem 0.62rem;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.78);
+  color: #e2e8f0;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  max-inline-size: calc(100% - 1.3rem);
+}
+
+.coord-hud .coord-part {
+  color: #93c5fd;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-inline-size: 24ch;
+}
+
+/* Loading & Empty States inside 3D stage */
+.stage-overlay-msg {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  padding: 1.5rem;
+  text-align: center;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(4px);
+}
+
+.spinner {
+  inline-size: 30px;
+  block-size: 30px;
+  border: 3px solid var(--border-strong);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Bottom Compact CAD Camera & Shading Toolbar */
+.viewport-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  flex: none;
+  padding: 0.3rem 0.5rem;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+
+.toolbar-sep {
+  inline-size: 1px;
+  block-size: 18px;
+  background: var(--border-strong);
+  margin-inline: 0.15rem;
+}

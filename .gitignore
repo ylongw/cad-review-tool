@@ -1,0 +1,9 @@
+config.json
+.cad_cache/
+cad_review_notes.json
+__pycache__/
+*.py[cod]
+.DS_Store
+*.log
+*.err
+.venv/

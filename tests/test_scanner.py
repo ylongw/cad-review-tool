@@ -11,7 +11,7 @@ from server.scanner import ProjectScanner
 
 
 class TestScannerAndJail(unittest.TestCase):
-    def test_structured_workspace_scan_and_gcode_3mf_skip(self):
+    def test_structured_workspace_scan_and_gcode_3mf_index(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             p_step = root / "Active" / "lamp_proj" / "STEP"
@@ -22,7 +22,7 @@ class TestScannerAndJail(unittest.TestCase):
             p_prev.mkdir(parents=True)
 
             (p_step / "clamp.step").write_text("ISO-10303-21;", encoding="utf-8")
-            (p_print / "clamp.gcode.3mf").write_bytes(b"zip")  # Must be skipped!
+            (p_print / "clamp.gcode.3mf").write_bytes(b"zip")  # Indexed as kind='slice'
             (p_prev / "iso.png").write_bytes(b"\x89PNG\r\n\x1a\n")
 
             store = CadNoteStore()
@@ -30,10 +30,14 @@ class TestScannerAndJail(unittest.TestCase):
             snap, etag = scanner.get_snapshot()
             self.assertTrue(etag)
             self.assertEqual(snap["project_count"], 1)
-            self.assertEqual(snap["model_count"], 1)
+            self.assertEqual(snap["model_count"], 2)
+            self.assertEqual(snap["slice_count"], 1)
             proj = snap["projects"][0]
             self.assertEqual(proj["section"], "Active")
             self.assertEqual(proj["models"][0]["name"], "clamp.step")
+            self.assertEqual(proj["models"][0]["kind"], "model")
+            self.assertEqual(proj["models"][1]["name"], "clamp.gcode.3mf")
+            self.assertEqual(proj["models"][1]["kind"], "slice")
             self.assertEqual(len(proj["previews"]), 1)
 
     def test_path_jail_blocks_traversal_and_hidden(self):

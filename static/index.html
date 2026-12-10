@@ -83,8 +83,9 @@
         <span id="projectCountBadge" class="pill-badge">0</span>
       </div>
       <div class="rail-search">
-        <input id="searchInput" type="search" placeholder="搜索项目或 STEP / STL / GLB…" aria-label="搜索项目或模型">
+        <input id="searchInput" type="search" placeholder="搜索项目、模型或 .gcode.3mf 切片…" aria-label="搜索项目、模型或切片">
         <div id="sectionChips" class="section-chips" role="group" aria-label="目录分组筛选"></div>
+        <div id="kindChips" class="section-chips" role="group" aria-label="文件类型筛选"></div>
       </div>
       <div id="projectsTree" class="rail-scroll scroller"></div>
     </aside>
@@ -105,6 +106,15 @@
         </div>
       </div>
 
+      <!-- Slicer Multi-Plate & Red-Line Audit Bar (visible only for .gcode.3mf) -->
+      <div id="sliceAuditBar" class="slice-audit-bar" hidden>
+        <div id="slicePlateTabs" class="slice-plate-tabs" role="group" aria-label="切片盘号切换"></div>
+        <div id="sliceAuditBadges" class="slice-audit-badges"></div>
+        <button id="slicePlateImgBtn" class="btn compact" type="button" hidden>
+          <span aria-hidden="true">🖼</span><span>摆盘渲染图</span>
+        </button>
+      </div>
+
       <section id="viewportStage" class="viewport-stage mode-orbit" aria-label="3D 模型审阅画布">
         <div id="viewportCanvasHost" class="viewport-canvas-host"></div>
         <div id="pinOverlayLayer" class="pin-overlay-layer"></div>
@@ -118,10 +128,30 @@
           <p id="stageLoadingText">正在解析并加载 3D 模型…</p>
         </div>
         <div id="stageEmpty" class="stage-overlay-msg">
-          <p>从左侧选择一个 <strong>STEP / GLB / STL</strong> 模型开始审阅</p>
-          <p style="font-size:0.8rem;color:var(--muted);">支持 iPad / 手机触控旋转缩放 · 点击「📍 3D 标记」落点记录精确毫米坐标</p>
+          <p>从左侧选择一个 <strong>STEP / GLB / STL / 切片 (.gcode.3mf)</strong> 文件开始审阅</p>
+          <p style="font-size:0.8rem;color:var(--muted);">支持 iPad / 手机触控旋转缩放 · 3D 表面打点记录坐标 · 切片查支撑/Brim/分层刀路</p>
         </div>
       </section>
+
+      <!-- Slicer Layer Scrubber & Feature Filter Dock (visible only for .gcode.3mf) -->
+      <div id="sliceControlsBar" class="slice-controls-bar" hidden>
+        <div class="slice-layer-row">
+          <span class="slice-layer-label">层高剖切</span>
+          <button id="sliceLayerPrevBtn" class="btn compact" type="button" aria-label="上一层">−</button>
+          <input id="sliceLayerSlider" class="slice-layer-slider" type="range" min="1" max="1" value="1" aria-label="当前显示最大层数">
+          <button id="sliceLayerNextBtn" class="btn compact" type="button" aria-label="下一层">+</button>
+          <span id="sliceLayerReadout" class="slice-layer-readout">第 1 / 1 层 · Z 0.00 mm</span>
+        </div>
+        <div class="slice-feature-row">
+          <div class="slice-quick-focus" role="group" aria-label="切片问题快速排查">
+            <button class="chip-btn active" type="button" data-slice-focus="all">全部刀路</button>
+            <button class="chip-btn" type="button" data-slice-focus="support">只看支撑</button>
+            <button class="chip-btn" type="button" data-slice-focus="brim">只看 Brim</button>
+            <button class="chip-btn" type="button" data-slice-focus="overhang">只看悬垂/桥接</button>
+          </div>
+          <div id="sliceFeatureChips" class="slice-feature-chips" role="group" aria-label="刀路类型显隐开关"></div>
+        </div>
+      </div>
 
       <!-- Bottom Camera & Shading Bar -->
       <div class="viewport-toolbar" role="toolbar" aria-label="3D 视角与显示工具栏">
@@ -231,6 +261,17 @@
       </div>
       <p style="font-size:0.8rem;color:var(--muted);">当前浏览器限制自动写入剪贴板，请直接点击文本框全选复制：</p>
       <textarea id="copyFallbackText" class="note-textarea" rows="8" readonly></textarea>
+    </div>
+  </dialog>
+
+  <!-- Bambu Slicer Plate Rendered Preview Dialog (Light-Dismiss) -->
+  <dialog id="plateImgDialog" class="modal-dialog modal-wide" closedby="any" aria-labelledby="plateImgDialogTitle">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h2 id="plateImgDialogTitle">切片摆盘预览图</h2>
+        <button class="btn compact" type="button" data-close-dialog>关闭</button>
+      </div>
+      <div id="plateImgGrid" class="plate-img-grid"></div>
     </div>
   </dialog>
 

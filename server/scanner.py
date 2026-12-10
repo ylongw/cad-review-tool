@@ -28,8 +28,8 @@ BLOCKED_DIR_NAMES = {
 SECTION_DIRS = ("Active", "Archive", "Downloads")
 SECTION_ORDER = {"Active": 0, "Workspace": 1, "Archive": 2, "Downloads": 3}
 
-# Prioritize STEP > GLB > XBF > STL > 3MF when presenting models inside a project
-FORMAT_PRIORITY = {"step": 0, "stp": 0, "glb": 1, "xbf": 2, "stl": 3, "3mf": 4}
+# Prioritize STEP > GLB > Sliced .gcode.3mf > XBF > STL > raw 3MF
+FORMAT_PRIORITY = {"step": 0, "stp": 0, "glb": 1, "gcode.3mf": 2, "xbf": 3, "stl": 4, "3mf": 5}
 
 
 def _rel_posix(root: Path, p: Path) -> str:
@@ -105,7 +105,7 @@ class ProjectScanner:
         # Generic flat layout: treat top-level subdirectories as projects; also check root itself for loose models
         loose_models = [
             f for f in root.iterdir()
-            if f.is_file() and f.suffix.lower() in MODEL_EXTS and not is_sliced_3mf(f)
+            if f.is_file() and (f.suffix.lower() in MODEL_EXTS or is_sliced_3mf(f))
         ]
         if loose_models:
             found.append(("Workspace", root))
@@ -147,7 +147,8 @@ class ProjectScanner:
                     continue
                 fp = cur / fn
                 ext = fp.suffix.lower()
-                if ext in MODEL_EXTS and not is_sliced_3mf(fp):
+                sliced = is_sliced_3mf(fp)
+                if ext in MODEL_EXTS or sliced:
                     try:
                         st = fp.stat()
                     except OSError:
@@ -158,13 +159,14 @@ class ProjectScanner:
                     total_notes += nc
                     if st.st_mtime > latest_mtime:
                         latest_mtime = st.st_mtime
-                    fmt = ext.lstrip(".")
+                    fmt = "gcode.3mf" if sliced else ext.lstrip(".")
                     models.append(
                         {
                             "name": fn,
                             "rel": _rel_posix(self.projects_root, fp),
                             "folder": rel_sub or ".",
                             "format": fmt,
+                            "kind": "slice" if sliced else "model",
                             "size_bytes": st.st_size,
                             "size_label": _format_size(st.st_size),
                             "mtime": int(st.st_mtime),
@@ -193,12 +195,14 @@ class ProjectScanner:
         models.sort(key=lambda m: (m["priority"], -m["mtime"], m["name"].lower()))
         previews.sort(key=lambda p: p["name"].lower())
 
+        slice_count = sum(1 for m in models if m.get("kind") == "slice")
         proj_id = proj_dir.name if not is_root_bucket else "(root)"
         return {
             "id": f"{section}/{proj_id}" if section != "Workspace" else proj_id,
             "name": proj_id,
             "section": section,
             "model_count": len(models),
+            "slice_count": slice_count,
             "note_count": total_notes,
             "latest_mtime": int(latest_mtime),
             "models": models,
@@ -216,11 +220,13 @@ class ProjectScanner:
         projects.sort(key=lambda p: (SECTION_ORDER.get(p["section"], 9), -p["latest_mtime"], p["name"].lower()))
 
         total_models = sum(p["model_count"] for p in projects)
+        total_slices = sum(p.get("slice_count", 0) for p in projects)
         total_notes = sum(p["note_count"] for p in projects)
         return {
             "root_name": self.projects_root.name,
             "project_count": len(projects),
             "model_count": total_models,
+            "slice_count": total_slices,
             "note_count": total_notes,
             "projects": projects,
         }

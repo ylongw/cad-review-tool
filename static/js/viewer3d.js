@@ -49,6 +49,8 @@ export class CadViewer3D {
     this.showPins = true;
 
     this.modelRoot = null;
+    this.isSliceMode = false;
+    this.sliceState = null;
     this.pickableMeshes = [];
     this.partEntries = [];
     this.edgeLines = [];
@@ -202,7 +204,7 @@ export class CadViewer3D {
           const cad = threeToCad(hit.point);
           hud.hidden = false;
           $("coordHudXYZ").textContent = `X ${fmtNum(cad[0], 1)} · Y ${fmtNum(cad[1], 1)} · Z ${fmtNum(cad[2], 1)} mm`;
-          $("coordHudPart").textContent = this._resolvePartName(hit.object);
+          $("coordHudPart").textContent = this._resolveHitPartName(hit);
         } else if (!this.draftPin) {
           hud.hidden = true;
         }
@@ -239,9 +241,33 @@ export class CadViewer3D {
     this._ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this._ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this._raycaster.setFromCamera(this._ndc, this.camera);
+    if (this.isSliceMode) {
+      this._raycaster.params.Line.threshold = Math.max(1.4, this.modelRadius * 0.012);
+    }
     const visibleTargets = this.pickableMeshes.filter((m) => m.visible);
     const hits = this._raycaster.intersectObjects(visibleTargets, false);
-    return hits.length ? hits[0] : null;
+    if (!this.isSliceMode) {
+      return hits.length ? hits[0] : null;
+    }
+    // Respect current layer drawRange when picking sliced G-code lines
+    for (const h of hits) {
+      const dr = h.object.geometry?.drawRange;
+      if (dr && typeof h.index === "number" && h.index >= dr.count) continue;
+      if (h.object.material && h.object.material.opacity < 0.25) continue;
+      return h;
+    }
+    return null;
+  }
+
+  _resolveHitPartName(hit) {
+    if (!hit || !hit.object) return "";
+    const ud = hit.object.userData;
+    if (ud && ud.isSliceFeature) {
+      const segIdx = typeof hit.index === "number" ? Math.floor(hit.index / 2) : 0;
+      const layerNum = (ud.segLayer && segIdx < ud.segLayer.length ? ud.segLayer[segIdx] : 0) + 1;
+      return `第 ${ud.plateIndex} 盘 · 第 ${layerNum} 层 · ${ud.featLabel}`;
+    }
+    return this._resolvePartName(hit.object);
   }
 
   _resolvePartName(mesh) {
@@ -261,7 +287,7 @@ export class CadViewer3D {
       const nWorld = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize();
       normal = [round3(nWorld.x), round3(-nWorld.z), round3(nWorld.y)];
     }
-    const part = this._resolvePartName(hit.object);
+    const part = this._resolveHitPartName(hit);
     const cam = {
       pos: [round2(this.camera.position.x), round2(this.camera.position.y), round2(this.camera.position.z)],
       target: [round2(this.controls.target.x), round2(this.controls.target.y), round2(this.controls.target.z)],
@@ -278,7 +304,7 @@ export class CadViewer3D {
       this.clearMeasure();
     }
     const cadPt = threeToCad(hit.point);
-    this.measurePts.push({ three: hit.point.clone(), cad: cadPt, part: this._resolvePartName(hit.object) });
+    this.measurePts.push({ three: hit.point.clone(), cad: cadPt, part: this._resolveHitPartName(hit) });
     this._rebuildMeasureVisuals();
 
     if (this.measurePts.length === 2) {
@@ -495,6 +521,296 @@ export class CadViewer3D {
     return { cadBounds, partCount: this.partEntries.length, format: fmt };
   }
 
+  async loadSliceToolpath(toolpathUrl, plateMeta, palette) {
+    this.clearModel();
+    this.isSliceMode = true;
+
+    const res = await fetch(toolpathUrl);
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `切片刀路加载失败 (HTTP ${res.status})`);
+    }
+    const buf = await res.arrayBuffer();
+    const dv = new DataView(buf);
+    if (buf.byteLength < 32) throw new Error("切片二进制流损坏");
+
+    const magic =
+      String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+    if (magic !== "CRG1") throw new Error(`未知刀路格式: ${magic}`);
+
+    const numLayers = dv.getUint32(8, true);
+    const numSegs = dv.getUint32(12, true);
+    const bedX = dv.getFloat32(16, true) || 256.0;
+    const bedY = dv.getFloat32(20, true) || 256.0;
+    const maxZ = dv.getFloat32(24, true) || 0.0;
+
+    const layersZ = new Float32Array(numLayers);
+    let ptr = 32;
+    for (let i = 0; i < numLayers; i += 1) {
+      layersZ[i] = dv.getFloat32(ptr, true);
+      ptr += 12; // z_mm(4) + seg_offset(4) + seg_count(4)
+    }
+
+    const segBase = ptr;
+    const nFeats = 9;
+    const featCounts = new Uint32Array(nFeats);
+    for (let i = 0; i < numSegs; i += 1) {
+      const fId = dv.getUint8(segBase + i * 24 + 20);
+      if (fId < nFeats) featCounts[fId] += 1;
+    }
+
+    const featPositions = Array.from({ length: nFeats }, (_, f) =>
+      featCounts[f] > 0 ? new Float32Array(featCounts[f] * 6) : null
+    );
+    const featSegLayers = Array.from({ length: nFeats }, (_, f) =>
+      featCounts[f] > 0 ? new Uint16Array(featCounts[f]) : null
+    );
+    const featLayerEnds = Array.from({ length: nFeats }, (_, f) =>
+      featCounts[f] > 0 ? new Uint32Array(Math.max(1, numLayers)) : null
+    );
+    const featCursors = new Uint32Array(nFeats);
+
+    let minX = Infinity, maxX = -Infinity, minY3 = Infinity, maxY3 = -Infinity, minZ3 = Infinity, maxZ3 = -Infinity;
+
+    for (let i = 0; i < numSegs; i += 1) {
+      const off = segBase + i * 24;
+      const x1 = dv.getFloat32(off, true);
+      const y1 = dv.getFloat32(off + 4, true);
+      const x2 = dv.getFloat32(off + 8, true);
+      const y2 = dv.getFloat32(off + 12, true);
+      const zc = dv.getFloat32(off + 16, true);
+      const fId = dv.getUint8(off + 20);
+      const lIdx = dv.getUint16(off + 22, true);
+      if (fId >= nFeats || !featPositions[fId]) continue;
+
+      const cur = featCursors[fId];
+      const pArr = featPositions[fId];
+      const pOff = cur * 6;
+      // CAD -> Three.js: (x, y, z)_cad -> (x, z, -y)_three
+      pArr[pOff] = x1;
+      pArr[pOff + 1] = zc;
+      pArr[pOff + 2] = -y1;
+      pArr[pOff + 3] = x2;
+      pArr[pOff + 4] = zc;
+      pArr[pOff + 5] = -y2;
+
+      featSegLayers[fId][cur] = lIdx;
+      featCursors[fId] = cur + 1;
+      if (lIdx < numLayers) {
+        featLayerEnds[fId][lIdx] = (cur + 1) * 2;
+      }
+
+      if (x1 < minX) minX = x1;
+      if (x2 < minX) minX = x2;
+      if (x1 > maxX) maxX = x1;
+      if (x2 > maxX) maxX = x2;
+      if (zc < minY3) minY3 = zc;
+      if (zc > maxY3) maxY3 = zc;
+      const nz1 = -y1;
+      const nz2 = -y2;
+      if (nz1 < minZ3) minZ3 = nz1;
+      if (nz2 < minZ3) minZ3 = nz2;
+      if (nz1 > maxZ3) maxZ3 = nz1;
+      if (nz2 > maxZ3) maxZ3 = nz2;
+    }
+
+    // Prefix-fill layerEndVerts for layers where a feature had 0 segments
+    for (let f = 0; f < nFeats; f += 1) {
+      const ends = featLayerEnds[f];
+      if (!ends) continue;
+      let running = 0;
+      for (let l = 0; l < numLayers; l += 1) {
+        if (ends[l] > running) running = ends[l];
+        else ends[l] = running;
+      }
+    }
+
+    const container = new THREE.Group();
+    container.name = "slice_toolpath_root";
+
+    // Build virtual PEI build plate (X in [0..bedX], Y_cad in [0..bedY] -> Z_three in [-bedY..0])
+    const bedGroup = new THREE.Group();
+    bedGroup.name = "virtual_build_plate";
+    const plateGeo = new THREE.PlaneGeometry(bedX, bedY);
+    plateGeo.rotateX(-Math.PI / 2);
+    plateGeo.translate(bedX / 2, -0.06, -bedY / 2);
+    const plateMat = new THREE.MeshBasicMaterial({
+      color: 0x1e293b,
+      transparent: true,
+      opacity: 0.34,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const plateMesh = new THREE.Mesh(plateGeo, plateMat);
+    plateMesh.raycast = () => {};
+    bedGroup.add(plateMesh);
+
+    const borderPts = [
+      new THREE.Vector3(0, 0.02, 0),
+      new THREE.Vector3(bedX, 0.02, 0),
+      new THREE.Vector3(bedX, 0.02, -bedY),
+      new THREE.Vector3(0, 0.02, -bedY),
+      new THREE.Vector3(0, 0.02, 0),
+    ];
+    const borderLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(borderPts),
+      new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.78 })
+    );
+    borderLine.raycast = () => {};
+    bedGroup.add(borderLine);
+
+    const bedGrid = new THREE.GridHelper(Math.max(bedX, bedY), Math.round(Math.max(bedX, bedY) / 16), 0x475569, 0x334155);
+    bedGrid.position.set(bedX / 2, -0.02, -bedY / 2);
+    bedGrid.material.transparent = true;
+    bedGrid.material.opacity = 0.28;
+    bedGrid.raycast = () => {};
+    bedGroup.add(bedGrid);
+    container.add(bedGroup);
+
+    const palMap = new Map((palette || []).map((p) => [p.id, p]));
+    const featureMeshes = new Map();
+    const plateIndex = plateMeta?.index || 1;
+
+    for (let f = 0; f < nFeats; f += 1) {
+      if (!featPositions[f]) continue;
+      const fdef = palMap.get(f) || { id: f, label: `特征 ${f}`, color: "#94a3b8" };
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(featPositions[f], 3));
+      geo.setDrawRange(0, featCounts[f] * 2);
+      const isAlert = f === 5 || f === 6;
+      const mat = new THREE.LineBasicMaterial({
+        color: new THREE.Color(fdef.color),
+        transparent: true,
+        opacity: isAlert ? 1.0 : 0.92,
+      });
+      const lines = new THREE.LineSegments(geo, mat);
+      lines.name = `slice_feat_${f}`;
+      lines.renderOrder = isAlert ? 6 : 2;
+      lines.userData = {
+        isSliceFeature: true,
+        featId: f,
+        featLabel: fdef.label,
+        plateIndex,
+        segLayer: featSegLayers[f],
+        layerEndVerts: featLayerEnds[f],
+        baseOpacity: isAlert ? 1.0 : 0.92,
+      };
+      container.add(lines);
+      featureMeshes.set(f, lines);
+      this.pickableMeshes.push(lines);
+    }
+
+    this.modelRoot = container;
+    this.scene.add(container);
+    this.gridGroup.visible = false; // Replace default grid with accurate printer build plate
+
+    const hasSegs = Number.isFinite(minX);
+    if (hasSegs) {
+      this.modelBox.set(
+        new THREE.Vector3(minX, Math.min(0, minY3), minZ3),
+        new THREE.Vector3(maxX, Math.max(maxZ, maxY3), maxZ3)
+      );
+    } else {
+      this.modelBox.set(new THREE.Vector3(0, 0, -bedY), new THREE.Vector3(bedX, 20, 0));
+    }
+    this.modelBox.getCenter(this.modelCenter);
+    const size = this.modelBox.getSize(new THREE.Vector3());
+    // Frame nicely over the printed objects + bed context
+    this.modelRadius = Math.max(40, Math.min(Math.max(bedX, bedY) * 0.72, size.length() * 0.68));
+
+    this.sliceState = {
+      plateIndex,
+      numLayers,
+      layersZ,
+      maxLayer: numLayers,
+      bedX,
+      bedY,
+      featureMeshes,
+      visibleFeatures: new Set([...featureMeshes.keys()]),
+      focusMode: "all",
+    };
+
+    // Populate "零件树" tab with printed objects on this plate (read-only info entries)
+    this.partEntries = (plateMeta?.objects || []).map((name, i) => ({
+      id: `obj_${i + 1}`,
+      name,
+      mesh: null,
+      visible: true,
+      readOnly: true,
+    }));
+
+    this.setCameraPreset("iso", false);
+
+    const cadBounds = hasSegs
+      ? [round2(maxX - minX), round2(maxZ3 - minZ3), round2(Math.max(maxZ, maxY3))]
+      : [bedX, bedY, 0];
+    this.onBoundsReady?.(cadBounds);
+    this.onPartsReady?.(this.partEntries);
+    return { cadBounds, numLayers, layersZ, numSegs, bedSize: [bedX, bedY] };
+  }
+
+  setSliceMaxLayer(layerOneBased) {
+    const st = this.sliceState;
+    if (!st) return 0;
+    const clamped = Math.max(1, Math.min(st.numLayers, Math.round(layerOneBased)));
+    st.maxLayer = clamped;
+    const idx = clamped - 1;
+    st.featureMeshes.forEach((lines) => {
+      const ends = lines.userData.layerEndVerts;
+      const count = ends && idx < ends.length ? ends[idx] : 0;
+      lines.geometry.setDrawRange(0, count);
+    });
+    return st.layersZ[idx] || 0;
+  }
+
+  setSliceFeatureVisible(featId, visible) {
+    const st = this.sliceState;
+    if (!st) return;
+    st.focusMode = "custom";
+    if (visible) st.visibleFeatures.add(featId);
+    else st.visibleFeatures.delete(featId);
+    this._applySliceFeatureStyles();
+  }
+
+  setSliceFocusMode(focusMode) {
+    const st = this.sliceState;
+    if (!st) return;
+    st.focusMode = focusMode;
+    if (focusMode === "all") {
+      st.visibleFeatures = new Set([...st.featureMeshes.keys()]);
+    }
+    this._applySliceFeatureStyles();
+  }
+
+  _applySliceFeatureStyles() {
+    const st = this.sliceState;
+    if (!st) return;
+    const focusMap = { support: 5, brim: 6, overhang: 2 };
+    const focusId = focusMap[st.focusMode];
+
+    st.featureMeshes.forEach((lines, fId) => {
+      if (focusId !== undefined) {
+        if (fId === focusId) {
+          lines.visible = true;
+          lines.material.opacity = 1.0;
+          lines.renderOrder = 10;
+        } else if (fId === 0) {
+          // Keep outer walls ghosted at 16% opacity so support/brim location on the model is unmistakable!
+          lines.visible = true;
+          lines.material.opacity = 0.16;
+          lines.renderOrder = 1;
+        } else {
+          lines.visible = false;
+        }
+      } else {
+        lines.visible = st.visibleFeatures.has(fId);
+        lines.material.opacity = lines.userData.baseOpacity ?? 0.92;
+        lines.renderOrder = fId === 5 || fId === 6 ? 6 : 2;
+      }
+      lines.material.needsUpdate = true;
+    });
+  }
+
   clearModel() {
     if (this.modelRoot) {
       this.scene.remove(this.modelRoot);
@@ -505,6 +821,9 @@ export class CadViewer3D {
       });
       this.modelRoot = null;
     }
+    this.isSliceMode = false;
+    this.sliceState = null;
+    this.gridGroup.visible = this.showGrid;
     this.pickableMeshes = [];
     this.partEntries = [];
     this.edgeLines = [];

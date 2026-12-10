@@ -9,10 +9,13 @@ const state = {
   info: null,
   projects: [],
   sectionFilter: "Active",
+  kindFilter: "ALL", // "ALL" | "model" | "slice"
   searchQuery: "",
   currentProject: null,
   currentModel: null,
   currentBoundsMm: null,
+  currentSliceInfo: null,
+  currentSlicePlateIdx: 1,
   draftPin: null,
   notes: [],
   mode: "orbit",
@@ -77,33 +80,82 @@ function renderSectionChips() {
   });
 }
 
+function renderKindChips() {
+  const wrap = $("kindChips");
+  if (!wrap) return;
+  wrap.textContent = "";
+  const hasSlices = state.projects.some((p) => (p.slice_count || 0) > 0);
+  if (!hasSlices) {
+    state.kindFilter = "ALL";
+    wrap.hidden = true;
+    return;
+  }
+  wrap.hidden = false;
+  const defs = [
+    ["ALL", "全部类型"],
+    ["model", "3D 模型"],
+    ["slice", "切片 .gcode.3mf"],
+  ];
+  defs.forEach(([k, label]) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip-btn" + (state.kindFilter === k ? " active" : "");
+    btn.textContent = label;
+    btn.addEventListener("click", () => {
+      state.kindFilter = k;
+      renderKindChips();
+      renderProjectsTree();
+    });
+    wrap.appendChild(btn);
+  });
+}
+
+function formatDuration(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (!s) return "—";
+  const h = Math.floor(s / 3600);
+  const m = Math.round((s % 3600) / 60);
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
 function renderProjectsTree() {
   const container = $("projectsTree");
   container.textContent = "";
   const q = state.searchQuery.trim().toLowerCase();
 
-  const filtered = state.projects.filter((p) => {
-    if (state.sectionFilter !== "ALL" && p.section !== state.sectionFilter) return false;
-    if (!q) return true;
-    if (p.name.toLowerCase().includes(q)) return true;
-    return p.models.some((m) => m.name.toLowerCase().includes(q));
-  });
+  const matchesKind = (m) => {
+    if (state.kindFilter === "ALL") return true;
+    const mk = m.kind || (m.format === "gcode.3mf" ? "slice" : "model");
+    return mk === state.kindFilter;
+  };
+
+  const filtered = state.projects
+    .map((p) => {
+      if (state.sectionFilter !== "ALL" && p.section !== state.sectionFilter) return null;
+      const projMatchesQ = !q || p.name.toLowerCase().includes(q);
+      const visibleModels = p.models.filter(
+        (m) => matchesKind(m) && (projMatchesQ || m.name.toLowerCase().includes(q))
+      );
+      if (!visibleModels.length) return null;
+      return { proj: p, visibleModels };
+    })
+    .filter(Boolean);
 
   $("projectCountBadge").textContent = String(filtered.length);
 
   if (!filtered.length) {
     const empty = document.createElement("p");
     empty.className = "note-empty";
-    empty.textContent = "未找到匹配的 3D 模型文件（支持 STEP / GLB / STL / XBF / 3MF）";
+    empty.textContent = "未找到匹配的 3D 模型或切片文件（支持 STEP / GLB / STL / .gcode.3mf）";
     container.appendChild(empty);
     return;
   }
 
-  filtered.forEach((proj, idx) => {
+  filtered.forEach(({ proj, visibleModels }, idx) => {
     const details = document.createElement("details");
     details.className = "proj-group";
     const isCurrentProj = state.currentProject?.id === proj.id;
-    details.open = isCurrentProj || (idx === 0 && !state.currentProject) || Boolean(q);
+    details.open = isCurrentProj || (idx === 0 && !state.currentProject) || Boolean(q) || state.kindFilter === "slice";
 
     const summary = document.createElement("summary");
     summary.className = "proj-summary";
@@ -123,7 +175,7 @@ function renderProjectsTree() {
     }
     const mb = document.createElement("span");
     mb.className = "pill-badge";
-    mb.textContent = String(proj.model_count);
+    mb.textContent = String(visibleModels.length);
     metaRow.appendChild(mb);
     summary.appendChild(metaRow);
     details.appendChild(summary);
@@ -131,11 +183,7 @@ function renderProjectsTree() {
     const ul = document.createElement("ul");
     ul.className = "model-list";
 
-    const modelsToShow = q
-      ? proj.models.filter((m) => m.name.toLowerCase().includes(q) || proj.name.toLowerCase().includes(q))
-      : proj.models;
-
-    modelsToShow.forEach((m) => {
+    visibleModels.forEach((m) => {
       const li = document.createElement("li");
       const btn = document.createElement("button");
       btn.type = "button";
@@ -154,9 +202,10 @@ function renderProjectsTree() {
         nc.textContent = String(m.note_count);
         right.appendChild(nc);
       }
+      const isSlice = m.kind === "slice" || m.format === "gcode.3mf";
       const fmt = document.createElement("span");
-      fmt.className = `fmt-tag ${m.format}`;
-      fmt.textContent = m.format;
+      fmt.className = `fmt-tag ${isSlice ? "slice" : m.format}`;
+      fmt.textContent = isSlice ? "切片" : m.format;
       right.appendChild(fmt);
       btn.appendChild(right);
 
@@ -190,6 +239,16 @@ function renderPartsList(parts) {
   parts.forEach((part) => {
     const li = document.createElement("li");
     li.className = "part-row" + (part.visible ? "" : " hidden-part");
+
+    if (part.readOnly) {
+      const span = document.createElement("span");
+      span.className = "part-name-btn";
+      span.style.cursor = "default";
+      span.textContent = `🧩 ${part.name}`;
+      li.appendChild(span);
+      ul.appendChild(li);
+      return;
+    }
 
     const nameBtn = document.createElement("button");
     nameBtn.type = "button";
@@ -253,14 +312,212 @@ function renderPreviewsGallery(proj) {
   });
 }
 
+function setSliceUiVisible(visible) {
+  $("sliceAuditBar").hidden = !visible;
+  $("sliceControlsBar").hidden = !visible;
+  $("edgesToggleBtn").hidden = visible;
+  $("xrayToggleBtn").hidden = visible;
+  $("wireToggleBtn").hidden = visible;
+  $("showAllPartsBtn").hidden = visible;
+}
+
+function renderSliceAuditBar(sliceInfo, activePlate) {
+  const tabs = $("slicePlateTabs");
+  tabs.textContent = "";
+  const plates = sliceInfo.plates || [];
+  plates.forEach((pl) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip-btn" + (pl.index === activePlate.index ? " active" : "");
+    btn.textContent = plates.length > 1 ? `第 ${pl.index} 盘` : `共 1 盘`;
+    btn.addEventListener("click", () => {
+      if (pl.index !== state.currentSlicePlateIdx) {
+        selectSlicePlate(pl.index);
+      }
+    });
+    tabs.appendChild(btn);
+  });
+
+  const badges = $("sliceAuditBadges");
+  badges.textContent = "";
+  const addPill = (text, cls = "") => {
+    const s = document.createElement("span");
+    s.className = `audit-pill ${cls}`.trim();
+    s.textContent = text;
+    badges.appendChild(s);
+    return s;
+  };
+
+  const a = activePlate.audit || {};
+  if (a.has_support) {
+    addPill(`⚠️ 含支撑 ${a.support_extrusion_m}m`, "warn");
+  } else {
+    addPill("✅ 0 支撑", "ok");
+  }
+
+  if (a.has_brim) {
+    addPill(`🚨 含粘附片 Brim (${a.brim_extrusion_m}m)`, "danger");
+  } else {
+    addPill("✅ 0 Brim", "ok");
+  }
+
+  if (a.is_outside) {
+    addPill("🚨 模型越界!", "danger");
+  }
+
+  if (a.ams_load_ok === false) {
+    addPill("🚨 缺 AMS 上料!", "danger");
+  }
+
+  if (activePlate.prediction_sec > 0) {
+    addPill(`⏱ ${formatDuration(activePlate.prediction_sec)}`);
+  }
+  if (activePlate.weight_g > 0) {
+    addPill(`⚖️ ${activePlate.weight_g} g`);
+  }
+  addPill(`层数 ${activePlate.layer_count}`);
+
+  // Filament color chips
+  const fils = (activePlate.filaments || []).filter((f) => (f.used_g || 0) > 0 || (f.used_m || 0) > 0);
+  if (fils.length) {
+    const pill = document.createElement("span");
+    pill.className = "audit-pill";
+    fils.forEach((f) => {
+      const dot = document.createElement("span");
+      dot.className = "filament-dot";
+      dot.style.background = f.color || "#888";
+      dot.title = `${f.type} ${f.used_g}g`;
+      pill.appendChild(dot);
+    });
+    const txt = document.createElement("span");
+    txt.textContent = fils.map((f) => f.type || "耗材").filter((v, i, arr) => arr.indexOf(v) === i).join("/");
+    pill.appendChild(txt);
+    badges.appendChild(pill);
+  }
+
+  const imgBtn = $("slicePlateImgBtn");
+  imgBtn.hidden = !(activePlate.has_plate_img || activePlate.has_top_img);
+}
+
+function renderSliceFeatureChips(activePlate) {
+  const wrap = $("sliceFeatureChips");
+  wrap.textContent = "";
+  const feats = activePlate.features || [];
+  const visSet = viewer?.sliceState?.visibleFeatures;
+
+  feats.forEach((f) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const isOn = !visSet || visSet.has(f.id);
+    btn.className = "feat-chip" + (isOn ? "" : " off");
+    btn.dataset.featId = String(f.id);
+
+    const sw = document.createElement("span");
+    sw.className = "feat-swatch";
+    sw.style.background = f.color;
+    btn.appendChild(sw);
+
+    const lbl = document.createElement("span");
+    lbl.textContent = `${f.label} ${f.extrusion_m}m`;
+    btn.appendChild(lbl);
+
+    btn.addEventListener("click", () => {
+      const curOn = viewer.sliceState?.visibleFeatures.has(f.id);
+      viewer.setSliceFeatureVisible(f.id, !curOn);
+      document.querySelectorAll("[data-slice-focus]").forEach((b) => b.classList.remove("active"));
+      renderSliceFeatureChips(activePlate);
+    });
+    wrap.appendChild(btn);
+  });
+}
+
+function syncLayerReadout(layerNum) {
+  const st = viewer?.sliceState;
+  if (!st) return;
+  const z = viewer.setSliceMaxLayer(layerNum);
+  $("sliceLayerSlider").value = String(st.maxLayer);
+  $("sliceLayerReadout").textContent = `第 ${st.maxLayer} / ${st.numLayers} 层 · Z ${Number(z).toFixed(2)} mm`;
+}
+
+function openPlateImageDialog() {
+  const info = state.currentSliceInfo;
+  const model = state.currentModel;
+  if (!info || !model) return;
+  const pl = (info.plates || []).find((p) => p.index === state.currentSlicePlateIdx) || info.plates?.[0];
+  if (!pl) return;
+
+  $("plateImgDialogTitle").textContent = `${model.name} · 第 ${pl.index} 盘摆盘预览`;
+  const grid = $("plateImgGrid");
+  grid.textContent = "";
+  const relEnc = encodeRelPath(model.rel);
+
+  const items = [];
+  if (pl.has_plate_img) items.push(["等轴摆盘渲染图", `/api/slice-image/${relEnc}?plate=${pl.index}&kind=plate`]);
+  if (pl.has_top_img) items.push(["顶视热床分布图", `/api/slice-image/${relEnc}?plate=${pl.index}&kind=top`]);
+
+  items.forEach(([caption, url]) => {
+    const card = document.createElement("div");
+    card.className = "plate-img-card";
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = caption;
+    const cap = document.createElement("span");
+    cap.textContent = caption;
+    card.appendChild(img);
+    card.appendChild(cap);
+    grid.appendChild(card);
+  });
+  $("plateImgDialog").showModal();
+}
+
+async function selectSlicePlate(plateIdx) {
+  const info = state.currentSliceInfo;
+  const model = state.currentModel;
+  if (!info || !model) return;
+  const pl = (info.plates || []).find((p) => p.index === plateIdx) || info.plates?.[0];
+  if (!pl) return;
+
+  state.currentSlicePlateIdx = pl.index;
+  renderSliceAuditBar(info, pl);
+
+  $("stageLoading").hidden = false;
+  $("stageLoadingText").textContent = `正在渲染第 ${pl.index} 盘 3D 刀路（${pl.layer_count} 层）…`;
+  try {
+    const tpUrl = `/api/slice-toolpath/${encodeRelPath(model.rel)}?plate=${pl.index}`;
+    const res = await viewer.loadSliceToolpath(tpUrl, pl, info.feature_palette);
+    state.currentBoundsMm = res.cadBounds;
+
+    const slider = $("sliceLayerSlider");
+    slider.min = "1";
+    slider.max = String(Math.max(1, res.numLayers));
+    slider.value = String(Math.max(1, res.numLayers));
+    syncLayerReadout(res.numLayers);
+
+    document.querySelectorAll("[data-slice-focus]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.sliceFocus === "all");
+    });
+    renderSliceFeatureChips(pl);
+    viewer.setSavedNotes(state.notes);
+    comments.render(state.notes, currentContextMeta());
+  } catch (err) {
+    showToast(`刀路加载失败：${err.message}`);
+  } finally {
+    $("stageLoading").hidden = true;
+  }
+}
+
 async function openModel(proj, model) {
   state.currentProject = proj;
   state.currentModel = model;
   state.currentBoundsMm = null;
+  state.currentSliceInfo = null;
   state.draftPin = null;
   comments.setDraftPin(null);
 
-  // Sync URL hash for shareable LAN deep links (#file=...)
+  const isSlice = model.kind === "slice" || model.format === "gcode.3mf";
+  setSliceUiVisible(isSlice);
+
+  // Sync URL query for shareable LAN deep links (?file=...)
   const nextUrl = new URL(window.location.href);
   nextUrl.searchParams.set("file", model.rel);
   window.history.replaceState(null, "", nextUrl);
@@ -270,8 +527,9 @@ async function openModel(proj, model) {
   $("stageBoundsBadge").hidden = true;
   $("stageEmpty").hidden = true;
   $("stageLoading").hidden = false;
-  $("stageLoadingText").textContent =
-    model.format === "step" || model.format === "stp" || model.format === "xbf"
+  $("stageLoadingText").textContent = isSlice
+    ? `正在解析切片 ${model.name}（提取多盘信息、支撑/Brim 审计与 3D 刀路）…`
+    : model.format === "step" || model.format === "stp" || model.format === "xbf"
       ? `正在转换并加载 ${model.name}（首次打开 STEP 需约 0.5–2 秒，后续秒开）…`
       : `正在加载 ${model.name}…`;
 
@@ -283,18 +541,29 @@ async function openModel(proj, model) {
   renderPreviewsGallery(proj);
 
   try {
-    const viewUrl = `/api/model-view/${encodeRelPath(model.rel)}`;
-    const [loadResult, notesData] = await Promise.all([
-      viewer.loadModel(viewUrl, model.format),
-      apiJson(`/api/notes?file=${encodeURIComponent(model.rel)}`),
-    ]);
+    if (isSlice) {
+      const [sliceInfo, notesData] = await Promise.all([
+        apiJson(`/api/slice-info/${encodeRelPath(model.rel)}`),
+        apiJson(`/api/notes?file=${encodeURIComponent(model.rel)}`),
+      ]);
+      state.currentSliceInfo = sliceInfo;
+      state.notes = notesData.notes || [];
+      const firstPlate = sliceInfo.plates?.[0]?.index || 1;
+      await selectSlicePlate(firstPlate);
+    } else {
+      const viewUrl = `/api/model-view/${encodeRelPath(model.rel)}`;
+      const [loadResult, notesData] = await Promise.all([
+        viewer.loadModel(viewUrl, model.format),
+        apiJson(`/api/notes?file=${encodeURIComponent(model.rel)}`),
+      ]);
 
-    state.currentBoundsMm = loadResult.cadBounds;
-    state.notes = notesData.notes || [];
-    viewer.setSavedNotes(state.notes);
-    comments.render(state.notes, currentContextMeta());
+      state.currentBoundsMm = loadResult.cadBounds;
+      state.notes = notesData.notes || [];
+      viewer.setSavedNotes(state.notes);
+      comments.render(state.notes, currentContextMeta());
+    }
   } catch (err) {
-    showToast(`模型加载失败：${err.message}`);
+    showToast(`加载失败：${err.message}`);
     $("stageEmpty").hidden = false;
   } finally {
     $("stageLoading").hidden = true;
@@ -316,6 +585,7 @@ async function loadProjects({ forceRescan = false, openInitial = false } = {}) {
     : await apiJson("/api/projects");
   state.projects = data.projects || [];
   renderSectionChips();
+  renderKindChips();
   renderProjectsTree();
 
   if (openInitial && state.projects.length) {
@@ -564,6 +834,37 @@ async function bootstrap() {
   });
 
   $("lanInfoBtn").addEventListener("click", () => openLanDialog());
+
+  // Slicer layer scrubber, focus filters, and plate thumbnail modal
+  $("sliceLayerSlider").addEventListener("input", (e) => {
+    syncLayerReadout(Number(e.target.value));
+  });
+  $("sliceLayerPrevBtn").addEventListener("click", () => {
+    if (!viewer?.sliceState) return;
+    syncLayerReadout(viewer.sliceState.maxLayer - 1);
+  });
+  $("sliceLayerNextBtn").addEventListener("click", () => {
+    if (!viewer?.sliceState) return;
+    syncLayerReadout(viewer.sliceState.maxLayer + 1);
+  });
+  $("slicePlateImgBtn").addEventListener("click", () => openPlateImageDialog());
+
+  document.querySelectorAll("[data-slice-focus]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.sliceFocus;
+      document.querySelectorAll("[data-slice-focus]").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+      viewer.setSliceFocusMode(mode);
+      const pl = (state.currentSliceInfo?.plates || []).find((p) => p.index === state.currentSlicePlateIdx);
+      if (pl) {
+        if (mode === "support" && !pl.audit?.has_support) showToast("✅ 本盘未检测到任何支撑路径");
+        else if (mode === "brim" && !pl.audit?.has_brim) showToast("✅ 本盘未检测到任何 Brim 粘附片路径");
+        else if (mode === "overhang" && !pl.audit?.has_overhang) showToast("✅ 本盘未检测到悬垂/桥接路径");
+        renderSliceFeatureChips(pl);
+      }
+    });
+  });
 
   // Keyboard shortcuts (ignored when typing in input/textarea)
   window.addEventListener("keydown", (e) => {

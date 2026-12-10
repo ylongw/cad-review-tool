@@ -12,14 +12,16 @@ from .converter import ModelConverter
 from .http_utils import read_json_body, safe_resolve_project_path, send_json, serve_file
 from .notes import VALID_TAGS, CadNoteStore
 from .scanner import ProjectScanner
+from .slicer import SliceInspector
 
 
 class CadReviewApp:
-    """Holds server configuration, cached scanner, on-demand STEP->GLB converter, and 3D note store."""
+    """Holds server configuration, cached scanner, STEP->GLB converter, slicer inspector, and 3D note store."""
 
     def __init__(self, config: ServerConfig):
         self.config = config
         self.converter = ModelConverter(config.cache_dir, cad_bin=config.cad_bin)
+        self.slicer = SliceInspector(config.cache_dir)
         self.note_store = CadNoteStore(on_change=self._on_notes_changed)
         self.scanner = ProjectScanner(config.projects_root, self.note_store, ttl_s=config.scan_ttl_s)
 
@@ -165,6 +167,74 @@ def make_handler_class(app: CadReviewApp) -> type[BaseHTTPRequestHandler]:
                         "X-Cad-Converted": "1" if converted else "0",
                     },
                 )
+                return
+
+            if path.startswith("/api/slice-info/"):
+                rel = path[len("/api/slice-info/"):]
+                fp = safe_resolve_project_path(app.config.projects_root, rel)
+                if not fp or not fp.is_file():
+                    send_json(self, {"error": "Slice file not found"}, status=HTTPStatus.NOT_FOUND, head_only=head_only)
+                    return
+                try:
+                    info = app.slicer.get_info(fp)
+                except ValueError as e:
+                    send_json(self, {"error": str(e)}, status=HTTPStatus.UNPROCESSABLE_ENTITY, head_only=head_only)
+                    return
+                except Exception as e:
+                    send_json(self, {"error": f"解析切片失败: {e}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR, head_only=head_only)
+                    return
+                send_json(self, {"file": unquote(rel), **info}, head_only=head_only)
+                return
+
+            if path.startswith("/api/slice-toolpath/"):
+                rel = path[len("/api/slice-toolpath/"):]
+                fp = safe_resolve_project_path(app.config.projects_root, rel)
+                if not fp or not fp.is_file():
+                    send_json(self, {"error": "Slice file not found"}, status=HTTPStatus.NOT_FOUND, head_only=head_only)
+                    return
+                try:
+                    plate = int((qs.get("plate") or ["1"])[0])
+                except ValueError:
+                    plate = 1
+                try:
+                    gbin_fp = app.slicer.get_toolpath_file(fp, plate)
+                except FileNotFoundError as e:
+                    send_json(self, {"error": str(e)}, status=HTTPStatus.NOT_FOUND, head_only=head_only)
+                    return
+                except ValueError as e:
+                    send_json(self, {"error": str(e)}, status=HTTPStatus.UNPROCESSABLE_ENTITY, head_only=head_only)
+                    return
+                serve_file(
+                    self,
+                    gbin_fp,
+                    head_only=head_only,
+                    cache_control="no-cache",
+                    extra_headers={"X-Slice-Plate": str(plate)},
+                )
+                return
+
+            if path.startswith("/api/slice-image/"):
+                rel = path[len("/api/slice-image/"):]
+                fp = safe_resolve_project_path(app.config.projects_root, rel)
+                if not fp or not fp.is_file():
+                    send_json(self, {"error": "Slice file not found"}, status=HTTPStatus.NOT_FOUND, head_only=head_only)
+                    return
+                try:
+                    plate = int((qs.get("plate") or ["1"])[0])
+                except ValueError:
+                    plate = 1
+                kind = (qs.get("kind") or ["plate"])[0]
+                png = app.slicer.read_plate_image(fp, plate, kind=kind)
+                if not png:
+                    send_json(self, {"error": "Plate image not found"}, status=HTTPStatus.NOT_FOUND, head_only=head_only)
+                    return
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(png)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(png)
                 return
 
             if path.startswith("/api/raw/"):

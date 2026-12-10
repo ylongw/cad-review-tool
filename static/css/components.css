@@ -194,6 +194,11 @@
   color: var(--ok);
 }
 
+.fmt-tag.slice {
+  background: color-mix(in srgb, var(--measure) 18%, transparent);
+  color: var(--measure);
+}
+
 /* Right Rail Inspector Tabs (批注 / 零件树 / 预览图) */
 .insp-tabs {
   display: flex;

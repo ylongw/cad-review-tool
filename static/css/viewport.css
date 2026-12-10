@@ -231,3 +231,181 @@
   background: var(--border-strong);
   margin-inline: 0.15rem;
 }
+
+/* Slicer (.gcode.3mf) Audit Strip & Interactive Layer/Feature Dock */
+.slice-audit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  flex: none;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.slice-plate-tabs,
+.slice-audit-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.audit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.24rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 650;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.audit-pill.ok {
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+}
+
+.audit-pill.warn {
+  background: color-mix(in srgb, var(--measure) 18%, transparent);
+  color: var(--measure);
+  border-color: color-mix(in srgb, var(--measure) 45%, transparent);
+}
+
+.audit-pill.danger {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 50%, transparent);
+}
+
+.filament-dot {
+  display: inline-block;
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.5);
+  flex: none;
+}
+
+.slice-controls-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+  flex: none;
+  padding: 0.42rem 0.58rem;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.slice-layer-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.slice-layer-label {
+  font-size: 0.76rem;
+  font-weight: 650;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.slice-layer-slider {
+  flex: 1;
+  min-inline-size: 120px;
+  accent-color: var(--brand);
+  cursor: pointer;
+}
+
+.slice-layer-readout {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.slice-feature-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.slice-quick-focus,
+.slice-feature-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  flex-wrap: wrap;
+}
+
+.feat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 120ms ease, border-color 120ms ease;
+}
+
+.feat-chip.off {
+  opacity: 0.38;
+  text-decoration: line-through;
+}
+
+.feat-swatch {
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.modal-wide {
+  max-inline-size: min(92vw, 760px);
+}
+
+.plate-img-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.plate-img-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.45rem;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.plate-img-card img {
+  inline-size: 100%;
+  block-size: auto;
+  border-radius: var(--radius-sm);
+  background: #111827;
+}

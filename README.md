@@ -11,9 +11,9 @@
 - **跨设备局域网审阅（MacBook · iPad mini · iPhone）**
   - 绑定 `0.0.0.0:8766`，同 Wi-Fi（或 Tailscale）下的 iPad / 手机浏览器直接访问，无需安装 App；内置离线 Three.js 运行时，**完全不依赖公网 CDN**。
   - 自适应布局：桌面三栏定高工作台；iPad 横屏左侧自动变为滑出抽屉，让 3D 画布占据最大视野；触控设备按钮自动扩大至 `≥ 44×44 px`。
-- **多格式原生支持（保留零件树与材质颜色）**
-  - 支持直接浏览 **`.glb` / `.stl`**。
-  - 检测到本机已安装 [`text-to-cad` (`cad`)](https://texttocad.dev) 时，点击 **`.step` / `.stp` / `.xbf` / `.3mf`** 自动按需转码为保留零件名与 PBR 颜色的 `.glb` 并按文件 mtime 持久化缓存（首次约 0.5–1.5 秒，后续秒开）。
+- **多格式原生支持（CAD 零件树 + Bambu 切片 `.gcode.3mf` 审阅）**
+  - 支持直接浏览 **`.glb` / `.stl`**；检测到本机已安装 [`text-to-cad` (`cad`)](https://texttocad.dev) 时，点击 **`.step` / `.stp` / `.xbf` / `.3mf`** 自动按需转码为保留零件名与 PBR 颜色的 `.glb` 并按文件 mtime 持久化缓存（首次约 0.5–1.5 秒，后续秒开）。
+  - **原生切片审阅（`.gcode.3mf`）**：无需打开 Bambu Studio，直接解析多盘信息、预估时长/耗材克重/AMS 颜色、内置 `plate_*.png` / `top_*.png` 摆盘渲染图，自动给出 **0 支撑 / 0 Brim / 越界 / AMS 上料** 红线体检徽章，并在 `256×256 mm` 虚拟热床上实时渲染 3D 分层刀路（支持 `G0/G1/G2/G3` 圆弧插补、60fps 层高剖切滑块、以及「只看支撑 / 只看 Brim / 只看悬垂」一键排查模式）。
 - **精确三维坐标打点批注（3D Surface Pin Annotations）**
   - 切换到「📍 3D 标记」模式：拖动仍可自由旋转缩放，**单指轻点模型任意表面**即落点，自动记录：
     - 精确 CAD 毫米三维坐标 **`(X, Y, Z) mm`**（`+Z` 向上，与 STEP / build123d 坐标系严格一致）
@@ -86,6 +86,7 @@ cad-review-tool/
 ├── server/
 │   ├── config.py                   # 配置加载 (CLI > Env > JSON) + 局域网/Bonjour 地址探测
 │   ├── converter.py                # 按需 STEP/XBF/3MF -> GLB 转码缓存 + STL/GLB 头探测
+│   ├── slicer.py                   # .gcode.3mf 多盘审计 + G0/G1/G2/G3 刀路解析与 CRG1 二进制缓存
 │   ├── notes.py                    # 线程安全 cad_review_notes.json 持久化与三维坐标校验
 │   ├── scanner.py                  # 支持分级 (Active/Archive/Downloads) 与平铺目录的缓存扫描器
 │   ├── http_utils.py               # 路径沙箱、ETag/304、gzip 压缩与流式响应

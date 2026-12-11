@@ -13,7 +13,7 @@ from urllib.request import urlopen
 
 from server.app import create_server
 from server.config import ServerConfig
-from server.slicer import SliceInspector
+from server.slicer import PARSER_VERSION, SliceInspector
 
 
 def _make_sample_gcode_3mf(dest: Path, *, with_support: bool = False, with_brim: bool = False) -> None:
@@ -110,7 +110,7 @@ class TestSlicerReview(unittest.TestCase):
             gbin = inspector.get_toolpath_file(clean_fp, 1).read_bytes()
             magic, ver, nlayers, nsegs, bx, by, maxz, _ = struct.unpack_from("<4sIIIfffI", gbin, 0)
             self.assertEqual(magic, b"CRG1")
-            self.assertEqual(ver, 1)
+            self.assertEqual(ver, PARSER_VERSION)
             self.assertEqual(nlayers, 2)
             self.assertEqual(nsegs, p1["segment_count"])
             self.assertAlmostEqual(bx, 256.0)
@@ -121,6 +121,42 @@ class TestSlicerReview(unittest.TestCase):
             bad_info = inspector.get_info(bad_fp)
             self.assertTrue(bad_info["any_support"])
             self.assertTrue(bad_info["any_brim"])
+            self.assertFalse(bad_info["any_floating_risk"])
+
+            # Floating mid-air island on Layer 2 with zero support -> MUST trigger has_floating_risk!
+            float_fp = root / "floating_spaghetti.gcode.3mf"
+            gcode_float = [
+                "; P2S start gcode",
+                "M620 M",
+                "M83",
+                "G90",
+                "; CHANGE_LAYER",
+                "; Z_HEIGHT: 0.2",
+                "; FEATURE: Outer wall",
+                "G0 X50 Y50",
+                "G1 X70 Y50 E1.0",
+                "G1 X70 Y70 E1.0",
+                "G1 X50 Y70 E1.0",
+                "G1 X50 Y50 E1.0",
+                "; CHANGE_LAYER",
+                "; Z_HEIGHT: 0.4",
+                "; FEATURE: Outer wall",
+                # Completely disconnected 12x12mm island floating in mid-air at X=140..152!
+                "G0 X140 Y140",
+                "G1 X152 Y140 E1.0",
+                "G1 X152 Y152 E1.0",
+                "G1 X140 Y152 E1.0",
+                "G1 X140 Y140 E1.0",
+            ]
+            with zipfile.ZipFile(float_fp, "w") as z:
+                z.writestr("Metadata/plate_1.gcode", "\n".join(gcode_float))
+                z.writestr(
+                    "Metadata/slice_info.config",
+                    '<config><plate><metadata key="index" value="1"/><metadata key="support_used" value="false"/></plate></config>',
+                )
+            f_info = inspector.get_info(float_fp)
+            self.assertTrue(f_info["any_floating_risk"])
+            self.assertEqual(f_info["plates"][0]["audit"]["floating_issues"][0]["kind"], "FLOATING_ISLAND")
 
     def test_http_slice_endpoints(self):
         with tempfile.TemporaryDirectory() as td:

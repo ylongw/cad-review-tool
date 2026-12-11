@@ -700,6 +700,33 @@ export class CadViewer3D {
       this.pickableMeshes.push(lines);
     }
 
+    // Render glowing red warning rings at any detected floating/cantilever risk locations!
+    const floatIssues = plateMeta?.audit?.floating_issues || [];
+    if (floatIssues.length) {
+      const warnGroup = new THREE.Group();
+      warnGroup.name = "floating_warning_markers";
+      floatIssues.slice(0, 6).forEach((iss) => {
+        if (!Array.isArray(iss.pos_mm) || iss.pos_mm.length !== 3) return;
+        const p3 = cadToThree(iss.pos_mm);
+        const r = iss.area_mm2 > 0 ? Math.max(4, Math.min(18, Math.sqrt(iss.area_mm2 / Math.PI))) : 8;
+        const ringGeo = new THREE.RingGeometry(Math.max(2, r - 1.2), r + 0.8, 28);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0xff2e4c,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.88,
+          depthTest: false,
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.position.copy(p3);
+        ring.renderOrder = 18;
+        ring.raycast = () => {};
+        warnGroup.add(ring);
+      });
+      container.add(warnGroup);
+    }
+
     this.modelRoot = container;
     this.scene.add(container);
     this.gridGroup.visible = false; // Replace default grid with accurate printer build plate

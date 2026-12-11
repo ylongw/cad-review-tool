@@ -349,6 +349,26 @@ function renderSliceAuditBar(sliceInfo, activePlate) {
   };
 
   const a = activePlate.audit || {};
+  if (a.has_floating_risk && Array.isArray(a.floating_issues) && a.floating_issues.length) {
+    const first = a.floating_issues[0];
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "audit-pill danger";
+    btn.style.cursor = "pointer";
+    btn.title = "点击跳转至悬空起始层并聚焦问题位置";
+    btn.textContent = `🚨 悬空必炒面风险 (${a.floating_issues.length}处 · 第${first.layer}层) 定位`;
+    btn.addEventListener("click", () => {
+      syncLayerReadout(first.layer);
+      if (Array.isArray(first.pos_mm) && first.pos_mm.length === 3) {
+        viewer.focusNote({ id: null, pin: { pos: first.pos_mm } });
+      }
+      showToast(`已定位至第 ${first.layer} 层 (Z=${first.z_mm} mm)：${first.label || first.kind}`);
+    });
+    badges.appendChild(btn);
+  } else {
+    addPill("✅ 无悬空风险", "ok");
+  }
+
   if (a.has_support) {
     addPill(`⚠️ 含支撑 ${a.support_extrusion_m}m`, "warn");
   } else {

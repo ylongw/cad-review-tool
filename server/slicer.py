@@ -8,6 +8,7 @@ Zero external dependencies (Python 3.10+ stdlib only):
 """
 from __future__ import annotations
 
+from collections import deque
 import hashlib
 import json
 import math
@@ -20,7 +21,7 @@ import threading
 import xml.etree.ElementTree as ET
 import zipfile
 
-PARSER_VERSION = 1
+PARSER_VERSION = 2
 MAX_PREVIEW_SEGMENTS = 280_000
 
 # Canonical feature categories (indices match frontend color/filter palette)
@@ -54,7 +55,9 @@ def classify_feature(raw_name: str) -> tuple[int, str]:
         return 6, "brim"
     if "skirt" in s:
         return 6, "skirt"
-    if "overhang" in s or "bridge" in s or "floating" in s:
+    if "overhang" in s:
+        return 2, "overhang_wall"
+    if "bridge" in s or "floating" in s:
         return 2, "overhang"
     if "outer wall" in s or "external perimeter" in s:
         return 0, "outer_wall"
@@ -162,6 +165,170 @@ def _parse_slice_info_xml(raw_xml: bytes) -> dict[int, dict]:
     return plates
 
 
+def _detect_floating_issues(
+    compact_layers: list[tuple[float, list[tuple]]],
+    *,
+    support_used: bool,
+    overhang_wall_e_mm: float,
+    overhang_wall_by_layer: dict[int, float],
+) -> list[dict]:
+    """Layer-by-layer 1 mm grid occupancy audit catching floating islands, mid-air cantilevers,
+    and severe unsupported overhang walls (Red Line #16).
+    """
+    # Feature IDs considered actual model geometry vs non-model helpers (Support=5, Brim=6, Prime=7, Other=8)
+    non_model_ids = {5, 6, 7, 8}
+    layers_all: list[set[tuple[int, int]]] = []
+    layers_model: list[set[tuple[int, int]]] = []
+    layers_z: list[float] = []
+
+    for lz, lsegs in compact_layers:
+        s_all: set[tuple[int, int]] = set()
+        s_mod: set[tuple[int, int]] = set()
+        for x1, y1, x2, y2, _zv, fid, _fil in lsegs:
+            is_mod = fid not in non_model_ids
+            dist = math.hypot(x2 - x1, y2 - y1)
+            steps = max(1, int(math.ceil(dist / 0.65)))
+            for s in range(steps + 1):
+                t = s / steps
+                cell = (int(x1 + (x2 - x1) * t), int(y1 + (y2 - y1) * t))
+                s_all.add(cell)
+                if is_mod:
+                    s_mod.add(cell)
+        layers_all.append(s_all)
+        layers_model.append(s_mod)
+        layers_z.append(lz)
+
+    issues: list[dict] = []
+    for i in range(1, len(layers_model)):
+        mod = layers_model[i]
+        if not mod:
+            continue
+        prev_base = set(layers_all[i - 1])
+        # Account for 1-2 layer top Z-gap air space above Support interface
+        if i >= 2:
+            prev_base |= layers_all[i - 2] - layers_model[i - 2]
+        if i >= 3:
+            prev_base |= layers_all[i - 3] - layers_model[i - 3]
+
+        dilated: set[tuple[int, int]] = set()
+        for gx, gy in prev_base:
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    dilated.add((gx + dx, gy + dy))
+
+        unsup = mod - dilated
+        if not unsup:
+            continue
+
+        visited: set[tuple[int, int]] = set()
+        for cell in unsup:
+            if cell in visited:
+                continue
+            comp: list[tuple[int, int]] = []
+            q: deque[tuple[int, int]] = deque([cell])
+            visited.add(cell)
+            while q:
+                c = q.popleft()
+                comp.append(c)
+                cx, cy = c
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+                    nb = (cx + dx, cy + dy)
+                    if nb in unsup and nb not in visited:
+                        visited.add(nb)
+                        q.append(nb)
+
+            area_mm2 = len(comp)
+            if area_mm2 < 6:
+                continue
+
+            comp_set = set(comp)
+            anchors = []
+            for cx, cy in comp:
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nb = (cx + dx, cy + dy)
+                    if nb in mod and nb in dilated:
+                        anchors.append((cx, cy))
+                        break
+
+            cx_m = round(sum(c[0] for c in comp) / area_mm2, 1)
+            cy_m = round(sum(c[1] for c in comp) / area_mm2, 1)
+            z_mm = round(layers_z[i], 2)
+
+            if not anchors:
+                issues.append(
+                    {
+                        "kind": "FLOATING_ISLAND",
+                        "label": "悬空孤岛",
+                        "layer": i + 1,
+                        "z_mm": z_mm,
+                        "area_mm2": area_mm2,
+                        "max_reach_mm": 999,
+                        "pos_mm": [cx_m, cy_m, z_mm],
+                    }
+                )
+            else:
+                dist_map = {a: 1 for a in anchors}
+                bq: deque[tuple[int, int]] = deque(anchors)
+                max_reach = 1
+                while bq:
+                    u = bq.popleft()
+                    du = dist_map[u]
+                    if du > max_reach:
+                        max_reach = du
+                    ux, uy = u
+                    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        nb = (ux + dx, uy + dy)
+                        if nb in comp_set and nb not in dist_map:
+                            dist_map[nb] = du + 1
+                            bq.append(nb)
+                if max_reach >= 5 and area_mm2 >= 20:
+                    issues.append(
+                        {
+                            "kind": "UNSUPPORTED_CANTILEVER",
+                            "label": "无支撑悬臂",
+                            "layer": i + 1,
+                            "z_mm": z_mm,
+                            "area_mm2": area_mm2,
+                            "max_reach_mm": max_reach,
+                            "pos_mm": [cx_m, cy_m, z_mm],
+                        }
+                    )
+
+    if (not support_used) and overhang_wall_by_layer:
+        peak_li, peak_e = max(overhang_wall_by_layer.items(), key=lambda kv: kv[1])
+        if overhang_wall_e_mm >= 3.0 or peak_e >= 1.5:
+            lz = round(layers_z[peak_li], 2)
+            # Estimate centroid of overhang-wall segments on peak layer
+            oh_xs, oh_ys = [], []
+            for x1, y1, x2, y2, _zv, fid, _fil in compact_layers[peak_li][1]:
+                if fid == 2:
+                    oh_xs.extend([x1, x2])
+                    oh_ys.extend([y1, y2])
+            cx_m = round(sum(oh_xs) / len(oh_xs), 1) if oh_xs else 128.0
+            cy_m = round(sum(oh_ys) / len(oh_ys), 1) if oh_ys else 128.0
+            issues.append(
+                {
+                    "kind": "SEVERE_OVERHANG_WALL",
+                    "label": "严重无支撑悬垂",
+                    "layer": peak_li + 1,
+                    "z_mm": lz,
+                    "area_mm2": 0,
+                    "max_reach_mm": 0,
+                    "overhang_wall_e_mm": round(overhang_wall_e_mm, 2),
+                    "pos_mm": [cx_m, cy_m, lz],
+                }
+            )
+
+    issues.sort(
+        key=lambda x: (
+            0 if x["kind"] == "FLOATING_ISLAND" else (1 if x["kind"] == "UNSUPPORTED_CANTILEVER" else 2),
+            -x["max_reach_mm"],
+            -x["area_mm2"],
+        )
+    )
+    return issues[:12]
+
+
 def _parse_gcode_plate(
     gcode_text: str,
     *,
@@ -193,6 +360,8 @@ def _parse_gcode_plate(
     feat_seg_cnt = [0] * len(FEATURE_DEFS)
     brim_mm = 0.0
     skirt_mm = 0.0
+    overhang_wall_e_mm = 0.0
+    overhang_wall_by_layer: dict[int, float] = {}
     has_p2s_start = False
     has_ams_m620 = False
 
@@ -209,7 +378,7 @@ def _parse_gcode_plate(
         return layer_idx
 
     def add_seg(x1: float, y1: float, x2: float, y2: float, zv: float, ext_delta: float) -> None:
-        nonlocal min_x, min_y, min_z, max_x, max_y, max_z, any_outside, brim_mm, skirt_mm
+        nonlocal min_x, min_y, min_z, max_x, max_y, max_z, any_outside, brim_mm, skirt_mm, overhang_wall_e_mm
         if not in_body and cur_feat_id == 8:
             # Skip startup nozzle prime/purge line outside actual model layers
             return
@@ -221,6 +390,9 @@ def _parse_gcode_plate(
             brim_mm += ext_delta
         elif cur_sub_tag == "skirt":
             skirt_mm += ext_delta
+        elif cur_sub_tag == "overhang_wall":
+            overhang_wall_e_mm += ext_delta
+            overhang_wall_by_layer[li] = overhang_wall_by_layer.get(li, 0.0) + ext_delta
 
         # Track part/support/brim bounds
         if x1 < min_x: min_x = x1
@@ -397,9 +569,22 @@ def _parse_gcode_plate(
 
     # Drop empty trailing/leading layers cleanly
     compact_layers: list[tuple[float, list[tuple]]] = []
-    for lz, lsegs in zip(layers_z, layers_segs):
+    compact_oh_by_layer: dict[int, float] = {}
+    for orig_li, (lz, lsegs) in enumerate(zip(layers_z, layers_segs)):
         if lsegs:
+            new_li = len(compact_layers)
             compact_layers.append((lz, lsegs))
+            if orig_li in overhang_wall_by_layer:
+                compact_oh_by_layer[new_li] = overhang_wall_by_layer[orig_li]
+
+    # Physics-based floating island / unsupported cantilever detection (runs BEFORE decimation!)
+    has_support_early = bool(plate_meta.get("support_used_xml")) or feat_seg_cnt[5] > 0
+    floating_issues = _detect_floating_issues(
+        compact_layers,
+        support_used=has_support_early,
+        overhang_wall_e_mm=overhang_wall_e_mm,
+        overhang_wall_by_layer=compact_oh_by_layer,
+    )
 
     # Smart decimation if huge multi-color file exceeds WebGL mobile budget
     # NEVER drops Support (5), Brim/Skirt (6), Overhang/Bridge (2), or Outer Wall (0)!
@@ -511,6 +696,9 @@ def _parse_gcode_plate(
             "has_skirt": has_skirt,
             "has_overhang": has_overhang,
             "overhang_extrusion_m": round(feat_ext_mm[2] / 1000.0, 2),
+            "overhang_wall_e_mm": round(overhang_wall_e_mm, 2),
+            "has_floating_risk": len(floating_issues) > 0,
+            "floating_issues": floating_issues,
             "is_outside": is_outside,
             "brim_type_cfg": brim_type_cfg or "no_brim",
             "ams_load_ok": ams_load_ok,
@@ -638,6 +826,7 @@ class SliceInspector:
         any_support = any(p["audit"]["has_support"] for p in plates_out)
         any_brim = any(p["audit"]["has_brim"] for p in plates_out)
         any_outside = any(p["audit"]["is_outside"] for p in plates_out)
+        any_floating_risk = any(p["audit"].get("has_floating_risk") for p in plates_out)
 
         return {
             "format": "gcode.3mf",
@@ -656,6 +845,7 @@ class SliceInspector:
             "any_support": any_support,
             "any_brim": any_brim,
             "any_outside": any_outside,
+            "any_floating_risk": any_floating_risk,
             "feature_palette": FEATURE_DEFS,
             "plates": plates_out,
         }

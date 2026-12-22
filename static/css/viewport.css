@@ -1,411 +1,432 @@
-/* 3D WebGL CAD Viewport, Floating HUD, Projected 3D Pin Badges & Distance Ruler */
+/* Full-bleed 3D WebGL CAD Viewport & Spatial Floating Overlays */
 
 .viewport-stage {
   position: relative;
   flex: 1;
-  min-block-size: 320px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border);
-  background: radial-gradient(circle at 50% 38%, rgba(59, 130, 246, 0.08), transparent 65%), var(--surface);
+  min-height: 0;
   overflow: hidden;
-  touch-action: none;
+  isolation: isolate;
   user-select: none;
   -webkit-user-select: none;
 }
 
-.viewport-canvas-host {
-  position: absolute;
-  inset: 0;
-  cursor: grab;
-}
-
-.viewport-canvas-host:active {
-  cursor: grabbing;
-}
-
-.viewport-stage.mode-pin .viewport-canvas-host,
-.viewport-stage.mode-measure .viewport-canvas-host {
-  cursor: crosshair;
-}
-
-/* Projected 3D Pin HTML Overlay Layer */
-.pin-overlay-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-  z-index: 6;
-}
-
-.pin-marker {
-  position: absolute;
-  left: 0;
-  top: 0;
-  transform: translate(-50%, -100%);
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-inline-size: 26px;
-  min-block-size: 26px;
-  padding: 0 6px;
-  border-radius: 999px 999px 999px 3px;
-  border: 2px solid #ffffff;
-  background: var(--pin);
-  color: #ffffff;
-  font-family: var(--font-sans);
-  font-size: 0.74rem;
-  font-weight: 700;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
-  cursor: pointer;
-  will-change: transform;
-  transition: scale 120ms ease, background-color 120ms ease;
-}
-
-@media (pointer: coarse) {
-  .pin-marker {
-    min-inline-size: 34px;
-    min-block-size: 34px;
-    font-size: 0.82rem;
-  }
-}
-
-.pin-marker.occluded {
-  opacity: 0.35;
-  border-style: dashed;
-}
-
-.pin-marker.active {
-  background: #f97316;
-  scale: 1.18;
-  z-index: 12;
-}
-
-.pin-marker.resolved {
-  background: var(--ok);
-  opacity: 0.72;
-}
-
-.pin-marker.draft {
-  background: var(--pin-draft);
-  z-index: 14;
-  animation: pulseDraft 1.6s ease-in-out infinite;
-}
-
-.pin-marker.measure-pt {
-  background: var(--measure);
-  color: #111827;
-  border-color: #111827;
-  border-radius: 999px;
-  z-index: 13;
-}
-
-.measure-pill-overlay {
-  position: absolute;
-  left: 0;
-  top: 0;
-  transform: translate(-50%, -50%);
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(17, 24, 39, 0.88);
-  color: #fbbf24;
-  border: 1px solid rgba(251, 191, 36, 0.6);
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-  font-weight: 650;
-  white-space: nowrap;
-  pointer-events: none;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
-  z-index: 13;
-}
-
-@keyframes pulseDraft {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(124, 58, 237, 0.55), 0 3px 10px rgba(0, 0, 0, 0.35); }
-  50% { box-shadow: 0 0 0 8px rgba(124, 58, 237, 0), 0 3px 10px rgba(0, 0, 0, 0.35); }
-}
-
-/* Floating Mode Banner (top-center of 3D stage) */
-.stage-mode-hint {
-  position: absolute;
-  inset-block-start: 0.65rem;
-  inset-inline-start: 50%;
-  transform: translateX(-50%);
-  z-index: 10;
-  padding: 0.3rem 0.75rem;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.82);
-  color: #f8fafc;
-  font-size: 0.78rem;
-  font-weight: 550;
-  backdrop-filter: blur(8px);
-  pointer-events: none;
-  white-space: nowrap;
-  max-inline-size: calc(100% - 2rem);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Live 3D Coordinate Readout Pill (bottom-left of stage) */
-.coord-hud {
-  position: absolute;
-  inset-block-end: 0.65rem;
-  inset-inline-start: 0.65rem;
-  z-index: 10;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.28rem 0.62rem;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.78);
-  color: #e2e8f0;
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  backdrop-filter: blur(8px);
-  pointer-events: none;
-  max-inline-size: calc(100% - 1.3rem);
-}
-
-.coord-hud .coord-part {
-  color: #93c5fd;
-  font-family: var(--font-sans);
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-inline-size: 24ch;
-}
-
-/* Loading & Empty States inside 3D stage */
+.viewport-canvas-host,
+.pin-overlay-layer,
+.sketch-canvas-layer,
+.sketch-ghost-overlay,
 .stage-overlay-msg {
   position: absolute;
   inset: 0;
-  z-index: 15;
+}
+
+.viewport-canvas-host { cursor: grab; touch-action: none; -webkit-touch-callout: none; }
+.viewport-canvas-host:active { cursor: grabbing; }
+.viewport-stage:not(.mode-orbit) .viewport-canvas-host { cursor: crosshair; }
+.viewport-canvas-host canvas, .sketch-canvas-layer { display: block; width: 100% !important; height: 100% !important; }
+.sketch-ghost-overlay, .sketch-canvas-layer, .pin-overlay-layer { pointer-events: none; }
+.pin-overlay-layer { z-index: 2; }
+.sketch-ghost-overlay { z-index: 4; }
+.sketch-canvas-layer { z-index: 5; }
+
+.sketch-ghost-overlay img {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 100%;
+  width: auto;
+  opacity: .72;
+}
+
+/* Center Corridor Frame: keeps all viewport overlays clear of floating left/right panels */
+.stage-overlay-frame {
+  position: absolute;
+  inset: calc(var(--top-safe) + var(--target) + 14px) var(--stage-right) max(var(--gap), env(safe-area-inset-bottom, 0px)) var(--stage-left);
+  z-index: 10;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: left 220ms cubic-bezier(.22, 1, .36, 1), right 220ms cubic-bezier(.22, 1, .36, 1);
+}
+
+@media (max-width: 899px) {
+  .stage-overlay-frame {
+    inset: 10px 10px 10px 10px;
+  }
+}
+
+/* Compact Floating Model Identity Pill (top-center of corridor) */
+.stage-head-row {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.stage-bar {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 4px 6px 4px 12px;
+  border-radius: var(--radius-md);
+  color: var(--muted);
+}
+.stage-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+#stageModelTitle {
+  color: var(--text);
+  font-size: var(--body);
+  font-weight: 560;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 34ch;
+}
+#stageBoundsBadge {
+  font: var(--small)/1 var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+#downloadModelBtn { padding: 4px; color: var(--muted); }
+#gateBtn {
+  font-size: var(--small);
+  font-weight: 550;
+  color: var(--ok);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+#gateBtn.warn {
+  color: var(--measure);
+  background: color-mix(in srgb, var(--measure) 14%, transparent);
+}
+#gateBtn.danger {
+  color: var(--pin);
+  background: color-mix(in srgb, var(--pin) 14%, transparent);
+}
+
+/* Floating Top-Left Section Controls & Top-Right Display Stack */
+.viewport-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.viewport-top > *,
+.viewport-toolbar,
+.sketch-dock,
+#sketchGhostBar,
+.slice-audit-bar,
+.slice-controls-bar {
+  pointer-events: auto;
+}
+
+.display-tools,
+.viewport-toolbar,
+.sketch-dock,
+.section-header,
+#sectionAxes,
+#sketchGhostBar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.display-tools,
+.viewport-toolbar,
+.sketch-dock,
+.section-tools,
+#sketchGhostBar {
+  padding: 3px;
+  color: var(--muted);
+}
+
+.display-tools {
+  flex-direction: column;
+  margin-left: auto;
+  flex: none;
+}
+.display-tools button {
+  width: max(var(--target), 32px);
+  height: max(var(--target), 32px);
+}
+.display-tools [aria-pressed=true] {
+  color: var(--text);
+  background: var(--raised-strong);
+}
+
+.section-tools { max-width: min(320px, calc(100% - 48px)); }
+.section-header { justify-content: space-between; }
+#sectionAxes button {
+  font: 560 var(--small) var(--mono);
+  min-width: 28px;
+  padding-inline: 7px;
+}
+.section-row {
+  display: flex;
+  gap: 6px;
+  padding: 4px 6px;
+  align-items: center;
+  border-top: 1px solid var(--border);
+}
+.section-row input { flex: 1; min-width: 96px; }
+.section-row output { font: var(--small) var(--mono); color: var(--muted); min-width: 56px; text-align: right; }
+.section-row label { font: 600 var(--small) var(--mono); color: var(--text); }
+.section-row [aria-pressed=true] { color: var(--brand); }
+
+/* Floating Bottom Dock Stack */
+.viewport-bottom {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.readouts {
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  position: relative;
+}
+#axisHud {
+  position: absolute;
+  left: 0;
+  bottom: -44px;
+  display: grid;
+  justify-items: center;
+  color: var(--soft);
+  font: 11px/1 var(--mono);
+  pointer-events: none;
+}
+#axisCompass { width: 68px; height: 68px; }
+#gridStep { display: none; }
+
+.hud-stack {
+  margin-inline: auto;
+  min-width: 0;
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+}
+
+#coordHud, #stageModeHint, #sketchGhostBar {
+  font-size: var(--small);
+  max-width: 100%;
+  text-align: center;
+  min-width: 0;
+  border-radius: 999px;
+}
+#coordHud, #stageModeHint { padding: 4px 11px; }
+#coordHud { display: inline-flex; align-items: center; gap: 8px; }
+#coordHudXYZ { font-family: var(--mono); color: var(--text); }
+#coordHudPart { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22ch; }
+#stageModeHint { color: var(--active, var(--text)); font-weight: 520; }
+#sketchGhostBar { flex-wrap: wrap; justify-content: center; color: var(--sketch); padding: 3px 6px 3px 12px; gap: 4px; }
+
+#viewSelect { display: none; }
+.viewport-toolbar, .sketch-dock {
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+}
+.viewport-toolbar button, .sketch-dock button { flex: none; font-size: var(--small); }
+.viewport-toolbar button[aria-pressed=true],
+#sectionAxes [aria-pressed=true] {
+  color: var(--brand);
+  background: var(--focus);
+}
+.divider { height: 16px; width: 1px; flex: none; margin: 0 4px; background: var(--border); }
+
+.sketch-dock [aria-pressed=true] { color: var(--sketch); background: color-mix(in srgb, var(--sketch) 14%, transparent); }
+.sketch-swatch-btn span {
+  display: block;
+  width: 14px;
+  height: 14px;
+  background: var(--ink);
+  border-radius: 50%;
+  border: 1px solid rgb(0 0 0 / 22%);
+}
+.sketch-swatch-btn[aria-pressed=true] span { outline: 2px solid var(--sketch); outline-offset: 2px; }
+
+/* 3D Surface Pin Markers */
+.pin-marker, .measure-pill-overlay {
+  position: absolute;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: 999px 999px 999px 4px;
+  transform: translate(-50%, -100%);
+  background: var(--pin);
+  color: #fff;
+  font-size: var(--small);
+  font-weight: 650;
+  border: 2px solid var(--surface);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 28%);
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0 6px;
+}
+button.pin-marker { pointer-events: auto; }
+.mode-sketch .pin-marker { pointer-events: none; }
+.pin-marker.sketch-pin { background: var(--sketch); border-radius: 8px 8px 8px 3px; }
+.pin-marker.measure-pin { background: var(--measure); }
+.pin-marker.resolved { background: var(--ok); opacity: .78; }
+.pin-marker.active, .pin-marker.draft {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  z-index: 4;
+}
+.pin-marker.measure-pt { background: var(--measure); border-radius: 50%; }
+.measure-pill-overlay {
+  background: #14171f;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 8px;
+  color: #fbbf24;
+  white-space: nowrap;
+  font: 550 var(--small) var(--mono);
+  transform: translate(-50%, -50%);
+  padding: 3px 9px;
+}
+
+@media (any-pointer: coarse) {
+  .pin-overlay-layer button.pin-marker {
+    min-width: 44px;
+    min-height: 44px;
+    background: transparent;
+    box-shadow: none;
+    border: 0;
+    outline: 0;
+  }
+  .pin-number {
+    display: grid;
+    place-content: center;
+    background: var(--pin);
+    width: 28px;
+    height: 28px;
+    border-radius: inherit;
+    border: 2px solid var(--surface);
+    box-shadow: 0 3px 10px rgb(0 0 0 / 28%);
+  }
+  .sketch-pin .pin-number { background: var(--sketch); }
+  .measure-pin .pin-number { background: var(--measure); }
+  .resolved .pin-number { background: var(--ok); }
+  .pin-marker:is(:focus-visible, .active) .pin-number { outline: 2px solid var(--text); outline-offset: 2px; }
+}
+
+/* Loading & Empty States */
+.stage-overlay-msg {
+  z-index: 8;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.65rem;
-  padding: 1.5rem;
+  padding: 20px;
   text-align: center;
-  background: color-mix(in srgb, var(--surface) 84%, transparent);
-  backdrop-filter: blur(4px);
+  color: var(--muted);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  gap: 10px;
 }
-
+.stage-overlay-msg .icon { width: 28px; height: 28px; color: var(--soft); }
+.stage-overlay-msg button .icon { width: 16px; height: 16px; color: currentColor; }
 .spinner {
-  inline-size: 30px;
-  block-size: 30px;
-  border: 3px solid var(--border-strong);
-  border-top-color: var(--brand);
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--border);
+  border-top-color: var(--text);
   border-radius: 50%;
-  animation: spin 0.75s linear infinite;
 }
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .spinner { animation: spin .75s linear infinite; }
 }
+@keyframes spin { to { transform: rotate(1turn); } }
 
-/* Bottom Compact CAD Camera & Shading Toolbar */
-.viewport-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.45rem;
-  flex-wrap: wrap;
+/* Slicer (.gcode.3mf) Floating Audit & Scrubber Pills */
+.slice-audit-bar, .slice-controls-bar {
   flex: none;
-  padding: 0.3rem 0.5rem;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  padding: 4px 8px;
+  font-size: var(--small);
+  max-width: 100%;
 }
-
-.toolbar-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  flex-wrap: wrap;
-}
-
-.toolbar-sep {
-  inline-size: 1px;
-  block-size: 18px;
-  background: var(--border-strong);
-  margin-inline: 0.15rem;
-}
-
-/* Slicer (.gcode.3mf) Audit Strip & Interactive Layer/Feature Dock */
 .slice-audit-bar {
+  align-self: center;
+  overflow-x: auto;
+}
+.slice-audit-bar, .slice-audit-badges, .slice-plate-tabs, .audit-pill,
+.slice-layer-row, .slice-feature-row, .slice-quick-focus, .slice-feature-chips {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.45rem;
-  flex-wrap: wrap;
-  flex: none;
-  padding: 0.35rem 0.55rem;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  gap: 6px;
 }
-
-.slice-plate-tabs,
-.slice-audit-badges {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.32rem;
-  flex-wrap: wrap;
-  min-inline-size: 0;
-}
-
-.audit-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.24rem;
-  padding: 0.14rem 0.48rem;
-  border-radius: 999px;
-  font-size: 0.74rem;
-  font-weight: 650;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.audit-pill.ok {
-  background: color-mix(in srgb, var(--ok) 15%, transparent);
-  color: var(--ok);
-  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
-}
-
-.audit-pill.warn {
-  background: color-mix(in srgb, var(--measure) 18%, transparent);
-  color: var(--measure);
-  border-color: color-mix(in srgb, var(--measure) 45%, transparent);
-}
-
-.audit-pill.danger {
-  background: color-mix(in srgb, var(--danger) 18%, transparent);
-  color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 50%, transparent);
-}
-
-.filament-dot {
-  display: inline-block;
-  inline-size: 10px;
-  block-size: 10px;
-  border-radius: 50%;
-  border: 1px solid rgba(128, 128, 128, 0.5);
-  flex: none;
-}
+.slice-plate-tabs, .slice-audit-badges, .slice-quick-focus, .slice-feature-chips { flex: none; }
+.slice-audit-badges { gap: 10px; }
+.audit-pill { white-space: nowrap; font-weight: 520; }
+.audit-pill.ok { color: var(--ok); }
+.audit-pill.warn, .audit-pill.danger { color: var(--measure); }
+.filament-dot, .feat-swatch { width: 9px; height: 9px; border-radius: 50%; border: 1px solid var(--strong); flex: none; }
 
 .slice-controls-bar {
+  width: min(520px, 100%);
   display: flex;
   flex-direction: column;
-  gap: 0.38rem;
-  flex: none;
-  padding: 0.42rem 0.58rem;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  gap: 4px;
 }
-
-.slice-layer-row {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-}
-
-.slice-layer-label {
-  font-size: 0.76rem;
-  font-weight: 650;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.slice-layer-slider {
-  flex: 1;
-  min-inline-size: 120px;
-  accent-color: var(--brand);
-  cursor: pointer;
-}
-
-.slice-layer-readout {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-}
-
+.slice-layer-slider { flex: 1; min-width: 60px; }
+.slice-layer-readout { font: var(--small) var(--mono); color: var(--muted); white-space: nowrap; }
 .slice-feature-row {
-  display: flex;
-  align-items: center;
+  position: relative;
   justify-content: space-between;
-  gap: 0.45rem;
-  flex-wrap: wrap;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
 }
-
-.slice-quick-focus,
 .slice-feature-chips {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.28rem;
+  position: absolute;
+  inset: auto 0 calc(100% + 6px) auto;
+  max-width: 100%;
+  width: max-content;
+  max-height: min(36dvh, 280px);
+  overflow-y: auto;
+  padding: 6px;
+  justify-content: flex-start;
   flex-wrap: wrap;
-}
-
-.feat-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.14rem 0.48rem;
-  border-radius: 999px;
+  background: var(--glass-solid);
+  box-shadow: var(--shadow);
   border: 1px solid var(--border);
-  background: var(--surface-2);
-  color: var(--text);
-  font: inherit;
-  font-size: 0.72rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: opacity 120ms ease, border-color 120ms ease;
-}
-
-.feat-chip.off {
-  opacity: 0.38;
-  text-decoration: line-through;
-}
-
-.feat-swatch {
-  inline-size: 9px;
-  block-size: 9px;
-  border-radius: 2px;
-  flex: none;
-}
-
-.modal-wide {
-  max-inline-size: min(92vw, 760px);
-}
-
-.plate-img-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 0.75rem;
-}
-
-.plate-img-card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.45rem;
   border-radius: var(--radius-md);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  text-align: center;
-  font-size: 0.78rem;
-  color: var(--muted);
 }
+.feat-chip.off { color: var(--soft); text-decoration: line-through; }
+.feat-chip.off .feat-swatch { opacity: .35; }
 
-.plate-img-card img {
-  inline-size: 100%;
-  block-size: auto;
-  border-radius: var(--radius-sm);
-  background: #111827;
+/* Sketch Mode Dock Harmony */
+#sketchViewBtn { display: none; }
+.mode-sketch #axisHud, .mode-sketch #coordHud { display: none; }
+.mode-sketch.has-ink .viewport-toolbar { display: none; }
+.mode-sketch #viewSelect { display: block; }
+.mode-sketch .viewport-toolbar [data-cam]:not([data-cam=fit]) { display: none; }
+
+/* Container-Aware Viewport Adaptations (size-aware-styling) */
+@container workspace (max-width: 640px) {
+  #axisHud { display: none; }
+  #stageBoundsBadge { display: none; }
+  .viewport-toolbar button { padding-inline: 6px; }
+  #projectionBtn .icon { display: none; }
+}
+@container workspace (max-width: 460px) {
+  #viewSelect { display: block; }
+  .viewport-toolbar [data-cam]:not([data-cam=fit]) { display: none; }
+  #sketchViewBtn { display: inline-flex; }
+  .mode-sketch:has(#sketchViewBtn[aria-expanded=false]) .viewport-toolbar { display: none; }
+  .sketch-dock button .tool-label { display: none; }
+}
+@media (max-height: 580px) {
+  #axisHud { display: none; }
 }

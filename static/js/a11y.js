@@ -1,4 +1,4 @@
-/** Theme toggle (modern dark-mode-toggle guide), light-dismiss <dialog> Safari fallback, and keyboard shortcuts. */
+/** Theme toggle (modern dark-mode-toggle), animated top-layer <dialog> fallback, and toolbar roving tabindex. */
 
 import { $ } from "./api.js";
 
@@ -59,33 +59,123 @@ export function initThemeToggle({ onThemeChange } = {}) {
   });
 
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-    // Never remove stored override here (per dark-mode-toggle guidance); only notify canvas if following system
     if (!getStoredScheme()) {
+      applySchemeMeta(null);
       onThemeChange?.(getSystemScheme());
     }
   });
 }
 
+let supportsDisplayTransition;
+function canTransitionDisplay() {
+  if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+  if (!window.CSS?.supports?.("transition-behavior", "allow-discrete") || !document.body) {
+    return false;
+  }
+  const probe = document.createElement("div");
+  probe.style.cssText = "transition: display 1s allow-discrete !important; display: block;";
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = "none";
+  supportsDisplayTransition = getComputedStyle(probe).display === "block";
+  probe.remove();
+  return supportsDisplayTransition;
+}
+
+function supportsTopLayerExit() {
+  return Boolean(window.CSS?.supports?.("overlay", "auto") && canTransitionDisplay());
+}
+
+export async function closeTopLayer(dlg) {
+  if (!dlg || !dlg.open) return;
+  if (!supportsTopLayerExit()) {
+    dlg.setAttribute("data-closing", "");
+    const anims = dlg.getAnimations({ subtree: true });
+    if (anims.length > 0) {
+      await Promise.race([
+        Promise.allSettled(anims.map((a) => a.finished)),
+        new Promise((r) => setTimeout(r, 400)),
+      ]);
+    }
+    if (!dlg.hasAttribute("data-closing")) return;
+    dlg.removeAttribute("data-closing");
+  }
+  if (dlg.open) dlg.close();
+}
+
 export function initDialogs() {
   const supportsClosedBy = "closedBy" in HTMLDialogElement.prototype;
 
+  const isOutside = (event, dlg) => {
+    const r = dlg.getBoundingClientRect();
+    return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
+  };
+
   document.querySelectorAll("dialog.modal-dialog").forEach((dlg) => {
     dlg.querySelectorAll("[data-close-dialog]").forEach((btn) => {
-      btn.addEventListener("click", () => dlg.close());
+      btn.addEventListener("click", () => closeTopLayer(dlg));
     });
 
-    // Mandatory Safari / older browser light-dismiss fallback for <dialog closedby="any">
-    if (!supportsClosedBy) {
-      dlg.addEventListener("click", (event) => {
-        if (event.target !== dlg) return;
-        const rect = dlg.getBoundingClientRect();
-        const inside =
-          rect.top <= event.clientY &&
-          event.clientY <= rect.top + rect.height &&
-          rect.left <= event.clientX &&
-          event.clientX <= rect.left + rect.width;
-        if (!inside) dlg.close();
+    dlg.addEventListener("cancel", (event) => {
+      if (!supportsTopLayerExit()) {
+        event.preventDefault();
+        closeTopLayer(dlg);
+      }
+    });
+
+    if (!supportsClosedBy && dlg.getAttribute("closedby") === "any") {
+      let pressedOutside = false;
+      dlg.addEventListener("pointerdown", (event) => {
+        pressedOutside = isOutside(event, dlg);
       });
+      dlg.addEventListener("pointerup", (event) => {
+        if (pressedOutside && isOutside(event, dlg)) closeTopLayer(dlg);
+        pressedOutside = false;
+      });
+    }
+  });
+}
+
+/** Roving tabindex fallback for role="toolbar" focusgroup="toolbar wrap" when native focusgroup is unavailable. */
+export function initToolbarFocusgroupFallback(toolbarEl) {
+  if (!toolbarEl || "focusGroup" in HTMLElement.prototype) return;
+
+  const getItems = () => Array.from(toolbarEl.querySelectorAll("button, a[href], [tabindex]"));
+  const items = getItems();
+  if (!items.length) return;
+  items.forEach((b, i) => {
+    b.tabIndex = i === 0 ? 0 : -1;
+  });
+
+  toolbarEl.addEventListener("focusin", ({ target }) => {
+    const cur = getItems();
+    if (cur.includes(target)) {
+      cur.forEach((b) => {
+        b.tabIndex = b === target ? 0 : -1;
+      });
+    }
+  });
+
+  toolbarEl.addEventListener("keydown", (event) => {
+    const cur = getItems().filter((item) => item.getClientRects().length);
+    const idx = cur.indexOf(document.activeElement);
+    if (idx < 0) return;
+    const vertical = toolbarEl.getAttribute("aria-orientation") === "vertical";
+    const rtl = getComputedStyle(toolbarEl).direction === "rtl";
+    const steps = vertical
+      ? { ArrowDown: 1, ArrowUp: -1 }
+      : { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 };
+    let nextIdx = -1;
+    if (event.key in steps) {
+      nextIdx = (idx + steps[event.key] + cur.length) % cur.length;
+    } else if (event.key === "Home") {
+      nextIdx = 0;
+    } else if (event.key === "End") {
+      nextIdx = cur.length - 1;
+    }
+    if (nextIdx >= 0) {
+      event.preventDefault();
+      cur[nextIdx].focus();
     }
   });
 }

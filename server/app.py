@@ -11,6 +11,7 @@ from .config import ServerConfig, get_local_addresses
 from .converter import ModelConverter
 from .http_utils import read_json_body, safe_resolve_project_path, send_json, serve_file
 from .notes import VALID_TAGS, CadNoteStore
+from .reports import read_report
 from .scanner import ProjectScanner
 from .slicer import SliceInspector
 
@@ -109,6 +110,7 @@ def make_handler_class(app: CadReviewApp) -> type[BaseHTTPRequestHandler]:
                         "port": port,
                         "root_name": app.config.projects_root.name,
                         "cad_converter_available": app.converter.available,
+                        "supports_sketch": True,
                         "valid_tags": list(VALID_TAGS),
                         "local_hostname": net["local_hostname"],
                         "addresses": net["addresses"],
@@ -129,8 +131,33 @@ def make_handler_class(app: CadReviewApp) -> type[BaseHTTPRequestHandler]:
                 if not fp or not fp.is_file():
                     send_json(self, {"error": "Model file not found"}, status=HTTPStatus.NOT_FOUND, head_only=head_only)
                     return
-                notes = app.note_store.load(fp)
+                notes = app.note_store.enrich_notes_for_api(fp, rel, app.note_store.load(fp))
                 send_json(self, {"file": rel, "notes": notes}, head_only=head_only)
+                return
+
+            if path == "/api/sketch-image":
+                rel = (qs.get("file") or [""])[0]
+                name = (qs.get("name") or [""])[0]
+                fp = safe_resolve_project_path(app.config.projects_root, rel)
+                if not fp or not fp.is_file():
+                    send_json(self, {"error": "Model file not found"}, status=HTTPStatus.NOT_FOUND, head_only=head_only)
+                    return
+                img_fp = app.note_store.resolve_sketch_path(fp, name)
+                if img_fp is None or not img_fp.is_file():
+                    send_json(self, {"error": "Sketch image not found"}, status=HTTPStatus.NOT_FOUND, head_only=head_only)
+                    return
+                dl = (qs.get("download") or ["0"])[0] in ("1", "true", "yes")
+                serve_file(self, img_fp, head_only=head_only, download=dl, cache_control="no-cache", allow_gzip=False)
+                return
+
+            if path.startswith("/api/cad-report/"):
+                rel = path[len("/api/cad-report/"):]
+                fp = safe_resolve_project_path(app.config.projects_root, rel)
+                if not fp or not fp.is_file():
+                    send_json(self, {"error": "Model file not found"}, status=HTTPStatus.NOT_FOUND, head_only=head_only)
+                    return
+                report = read_report(app.config.projects_root, fp)
+                send_json(self, {"report": report}, head_only=head_only)
                 return
 
             if path.startswith("/api/model-meta/"):
@@ -260,27 +287,37 @@ def make_handler_class(app: CadReviewApp) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path == "/api/notes":
-                body = read_json_body(self)
+                body = read_json_body(self, max_bytes=8 << 20)
                 if body is None:
                     send_json(self, {"error": "Invalid JSON body"}, status=HTTPStatus.BAD_REQUEST)
                     return
                 rel = str(body.get("file") or "")
+                kind = str(body.get("kind") or "pin").strip().lower()
                 text = str(body.get("text") or "").strip()
-                if not text:
+                if kind != "sketch" and not text:
                     send_json(self, {"error": "Note text is required"}, status=HTTPStatus.BAD_REQUEST)
                     return
                 fp = safe_resolve_project_path(app.config.projects_root, rel)
                 if not fp or not fp.is_file():
                     send_json(self, {"error": "Model file not found"}, status=HTTPStatus.NOT_FOUND)
                     return
-                note, all_notes = app.note_store.create(
-                    fp,
-                    text=text,
-                    tag=str(body.get("tag") or "其他"),
-                    device=str(body.get("device") or ""),
-                    raw_pin=body.get("pin"),
-                )
-                send_json(self, {"note": note, "notes": all_notes}, status=HTTPStatus.CREATED)
+                try:
+                    note, all_notes = app.note_store.create(
+                        fp,
+                        text=text,
+                        tag=str(body.get("tag") or "其他"),
+                        device=str(body.get("device") or ""),
+                        raw_pin=body.get("pin"),
+                        kind=kind,
+                        raw_sketch=body.get("sketch"),
+                        sketch_image_data=body.get("sketch_image"),
+                    )
+                except ValueError as e:
+                    send_json(self, {"error": str(e)}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                enriched_note = app.note_store.enrich_note_for_api(fp, rel, note)
+                enriched_all = app.note_store.enrich_notes_for_api(fp, rel, all_notes)
+                send_json(self, {"note": enriched_note, "notes": enriched_all}, status=HTTPStatus.CREATED)
                 return
 
             send_json(self, {"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
@@ -301,19 +338,28 @@ def make_handler_class(app: CadReviewApp) -> type[BaseHTTPRequestHandler]:
                 if not fp or not fp.is_file():
                     send_json(self, {"error": "Model file not found"}, status=HTTPStatus.NOT_FOUND)
                     return
-                updated, all_notes = app.note_store.update(
-                    fp,
-                    note_id,
-                    text=body["text"] if "text" in body else None,
-                    tag=body["tag"] if "tag" in body else None,
-                    resolved=body["resolved"] if "resolved" in body else None,
-                    pin_present="pin" in body,
-                    raw_pin=body.get("pin"),
-                )
+                if any(key in body and not isinstance(body[key], str) for key in ("text", "tag")):
+                    send_json(self, {"error": "正文和标签须为字符串"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                try:
+                    updated, all_notes = app.note_store.update(
+                        fp,
+                        note_id,
+                        text=body["text"] if "text" in body else None,
+                        tag=body["tag"] if "tag" in body else None,
+                        resolved=body["resolved"] if "resolved" in body else None,
+                        pin_present="pin" in body,
+                        raw_pin=body.get("pin"),
+                    )
+                except ValueError as exc:
+                    send_json(self, {"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                    return
                 if updated is None:
                     send_json(self, {"error": "Note not found"}, status=HTTPStatus.NOT_FOUND)
                     return
-                send_json(self, {"note": updated, "notes": all_notes})
+                enriched_upd = app.note_store.enrich_note_for_api(fp, rel, updated)
+                enriched_all = app.note_store.enrich_notes_for_api(fp, rel, all_notes)
+                send_json(self, {"note": enriched_upd, "notes": enriched_all})
                 return
 
             send_json(self, {"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
@@ -331,7 +377,8 @@ def make_handler_class(app: CadReviewApp) -> type[BaseHTTPRequestHandler]:
                     send_json(self, {"error": "Model file not found"}, status=HTTPStatus.NOT_FOUND)
                     return
                 all_notes = app.note_store.delete(fp, note_id)
-                send_json(self, {"deleted": note_id, "notes": all_notes})
+                enriched_all = app.note_store.enrich_notes_for_api(fp, rel, all_notes)
+                send_json(self, {"deleted": note_id, "notes": enriched_all})
                 return
 
             send_json(self, {"error": "Not found"}, status=HTTPStatus.NOT_FOUND)

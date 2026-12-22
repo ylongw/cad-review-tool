@@ -1,279 +1,480 @@
 /** Main application controller for cad-review-tool LAN 3D CAD Review Studio. */
 
-import { $, apiJson, copyText, detectDeviceLabel, encodeRelPath, showToast } from "./api.js";
-import { getResolvedScheme, initDialogs, initThemeToggle } from "./a11y.js";
+import { $, apiJson, copyText, detectDeviceLabel, encodeRelPath, formatSketchForAI, showToast } from "./api.js";
+import { getResolvedScheme, initDialogs, initThemeToggle, initToolbarFocusgroupFallback } from "./a11y.js";
 import { CadViewer3D } from "./viewer3d.js";
 import { CommentsPanel } from "./comments-panel.js";
+import { SketchPad, describeSketchTools } from "./sketch-pad.js";
+
+import { action, element, icon, initIcons } from "./icons.js";
+import { loadReport } from "./report.js";
 
 const state = {
   info: null,
   projects: [],
   sectionFilter: "Active",
-  kindFilter: "ALL", // "ALL" | "model" | "slice"
-  searchQuery: "",
+  directoryView: false,
+  navProjectId: null, // null = Level 1 (Projects List); string = Level 2+ (Inside Project)
+  navFolderPath: "", // "" = Project Root; "STEP/v5_1" = Nested Subfolder
   currentProject: null,
   currentModel: null,
   currentBoundsMm: null,
   currentSliceInfo: null,
   currentSlicePlateIdx: 1,
   draftPin: null,
+  draftSketchAnalysis: null,
+  ghostNote: null,
+  ghostIdx: -1,
+  lightboxNote: null,
+  lightboxIdx: -1,
+  savingSketch: false,
   notes: [],
   mode: "orbit",
 };
 
 let viewer = null;
 let comments = null;
+let sketchPad = null;
 
 function setDrawerOpen(open) {
   $("studioShell").classList.toggle("drawer-open", open);
   $("drawerBackdrop").hidden = !open;
+  $("drawerToggleBtn").setAttribute("aria-expanded", String(open));
+}
+
+function hideSketchGhost() {
+  state.ghostNote = null;
+  state.ghostIdx = -1;
+  $("sketchGhostOverlay").hidden = true;
+  $("sketchGhostBar").hidden = true;
+}
+
+function showSketchGhost(note, idx) {
+  if (!note?.sketch?.image_url) {
+    hideSketchGhost();
+    return;
+  }
+  state.ghostNote = note;
+  state.ghostIdx = idx;
+  $("sketchGhostImg").src = note.sketch.image_url;
+  $("sketchGhostLabel").textContent = `对照笔绘草图 #${idx + 1}`;
+  $("sketchGhostOverlay").hidden = false;
+  $("sketchGhostBar").hidden = false;
+}
+
+function openSketchLightbox(note, idx) {
+  if (!note?.sketch?.image_url) return;
+  state.lightboxNote = note;
+  state.lightboxIdx = idx;
+  $("sketchLightboxTitle").textContent = `笔绘草图 #${idx + 1} · ${note.tag || "批注"}`;
+  $("sketchLightboxImg").src = note.sketch.image_url;
+  const geo = formatSketchForAI(note);
+  $("sketchLightboxMeta").textContent = geo ? `${note.text}\n${geo}` : note.text || "";
+  $("sketchLightboxDownloadBtn").href = `${note.sketch.image_url}&download=1`;
+  $("sketchLightboxDialog").showModal();
+}
+
+function syncSketchDockState() {
+  const has = Boolean(sketchPad?.hasStrokes());
+  const busy = state.savingSketch;
+  $("sketchUndoBtn").setAttribute("aria-disabled", String(!has || busy));
+  $("sketchClearBtn").setAttribute("aria-disabled", String(!has || busy));
+  $("sketchQuickSaveBtn").setAttribute("aria-disabled", String(!has || busy));
+  $("sketchQuickSaveBtn").replaceChildren(icon("check"), element("span", "tool-label", busy ? "保存中…" : "保存"));
+  $("sectionTools").inert = has;
+  $("sketchViewBtn").setAttribute("aria-expanded", "false");
+  $("sketchViewBtn").setAttribute("aria-disabled", String(has));
+  $("viewportStage").classList.toggle("has-ink", has);
+  if (state.mode === "sketch") {
+    const hint = $("stageModeHint");
+    hint.hidden = !has;
+    hint.textContent = has ? "视角已锁定" : "";
+  }
+}
+
+function refreshDraftSketchAnalysis() {
+  if (!sketchPad || !viewer) return;
+  const strokes = sketchPad.getStrokes();
+  if (!strokes.length) {
+    state.draftSketchAnalysis = null;
+  } else {
+    state.draftSketchAnalysis = viewer.analyzeSketchStrokes(strokes);
+  }
+  comments?.setDraftSketchStatus(state.draftSketchAnalysis);
+  syncSketchDockState();
 }
 
 function setMode(mode) {
+  if (mode === "sketch" && state.draftPin) clearDraftPin();
+  if (state.mode === "sketch" && mode !== "sketch" && !comments.getInputText()) comments.clearInput();
   state.mode = mode;
   viewer?.setMode(mode);
   document.querySelectorAll(".mode-btn").forEach((btn) => {
-    const m = btn.dataset.mode;
-    btn.classList.toggle("active", m === mode && m === "orbit");
-    btn.classList.toggle("pin-active", m === mode && m === "pin");
-    btn.classList.toggle("measure-active", m === mode && m === "measure");
+    btn.setAttribute("aria-pressed", String(btn.dataset.mode === mode));
   });
+
+  const isSketch = mode === "sketch";
+  if (isSketch) {
+    hideSketchGhost();
+    revealNotes();
+    sketchPad?.setActive(true);
+    $("sketchDock").hidden = false;
+    comments?.setComposerMode("sketch");
+    refreshDraftSketchAnalysis();
+  } else {
+    sketchPad?.setActive(false);
+    sketchPad?.clear({ silent: true });
+    state.draftSketchAnalysis = null;
+    $("sketchDock").hidden = true;
+    comments?.setComposerMode("pin");
+    syncSketchDockState();
+  }
+
   if (mode !== "measure") {
     viewer?.clearMeasure();
+  }
+}
+
+async function submitSketchNote({ text, tag }) {
+  if (!state.currentModel) {
+    showToast("请先选择一个 3D 模型");
+    return;
+  }
+  if (!sketchPad?.hasStrokes()) {
+    showToast("请先用 Apple Pencil 或鼠标在模型上圈画后再保存");
+    return;
+  }
+  if (state.savingSketch) return;
+
+  const request = modelRequest;
+  state.savingSketch = true;
+  syncSketchDockState();
+
+  try {
+    const strokes = sketchPad.getStrokes();
+    const { sketchMeta, anchorPin } = viewer.analyzeSketchStrokes(strokes);
+    const shot = viewer.captureCompositedSketchPng((ctx, w, h) => sketchPad.drawStrokesToContext(ctx, w, h));
+    sketchMeta.width = shot.width;
+    sketchMeta.height = shot.height;
+
+    let finalText = (text || "").trim();
+    if (!finalText) {
+      const toolDesc = describeSketchTools(sketchMeta.tools);
+      if (sketchMeta.bbox_mm?.size) {
+        const sz = sketchMeta.bbox_mm.size;
+        finalText = `见笔绘草图（${toolDesc} · 区域约 ${sz[0].toFixed(1)}×${sz[1].toFixed(1)}×${sz[2].toFixed(1)} mm）`;
+      } else {
+        finalText = `见笔绘草图（${toolDesc}）`;
+      }
+    }
+
+    const res = await apiJson("/api/notes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        file: state.currentModel.rel,
+        kind: "sketch",
+        text: finalText,
+        tag,
+        device: detectDeviceLabel(),
+        pin: anchorPin,
+        sketch: sketchMeta,
+        sketch_image: shot.dataUrl,
+      }),
+    });
+
+    if (request !== modelRequest) return;
+    state.notes = res.notes || [];
+    sketchPad.clear({ silent: true });
+    state.draftSketchAnalysis = null;
+    viewer.setSavedNotes(state.notes);
+    comments.clearInput();
+    comments.render(state.notes, currentContextMeta());
+    comments.setDraftSketchStatus(null);
+    if (res.note?.id) {
+      viewer.setActiveNoteId(res.note.id);
+      comments.setActiveNote(res.note.id, { scrollIntoView: true });
+    }
+    showToast("已保存笔绘草图（可手指旋转继续画下一条）");
+    loadProjects({ forceRescan: false, openInitial: false }).catch(() => {});
+  } catch (err) {
+    showToast(`保存笔绘失败：${err.message}`);
+  } finally {
+    state.savingSketch = false;
+    syncSketchDockState();
   }
 }
 
 function activateInspectorTab(tabKey) {
   document.querySelectorAll(".insp-tab").forEach((t) => {
     const active = t.dataset.insp === tabKey;
-    t.classList.toggle("active", active);
+    t.tabIndex = active ? 0 : -1;
     t.setAttribute("aria-selected", String(active));
   });
+  if (tabKey !== "parts") viewer.highlightPart(null);
   document.querySelectorAll(".insp-panel").forEach((p) => {
     p.hidden = p.id !== `inspPanel-${tabKey}`;
   });
 }
 
-function renderSectionChips() {
-  const wrap = $("sectionChips");
-  wrap.textContent = "";
-  const sections = [...new Set(state.projects.map((p) => p.section))];
-  if (sections.length <= 1) {
-    state.sectionFilter = "ALL";
-    return;
-  }
-  if (state.sectionFilter !== "ALL" && !sections.includes(state.sectionFilter)) {
-    state.sectionFilter = sections[0];
-  }
-  const labels = { Active: "活跃项目", Archive: "归档", Downloads: "参考下载", Workspace: "工作区", ALL: "全部" };
-  [...sections, "ALL"].forEach((sec) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "chip-btn" + (state.sectionFilter === sec ? " active" : "");
-    btn.textContent = labels[sec] || sec;
-    btn.addEventListener("click", () => {
-      state.sectionFilter = sec;
-      renderSectionChips();
-      renderProjectsTree();
-    });
-    wrap.appendChild(btn);
-  });
-}
+const sections = { Active: "活跃项目", Archive: "归档", Downloads: "参考下载", Workspace: "工作区" };
+const names = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+const collapsedFolders = new Set();
 
-function renderKindChips() {
-  const wrap = $("kindChips");
-  if (!wrap) return;
-  wrap.textContent = "";
-  const hasSlices = state.projects.some((p) => (p.slice_count || 0) > 0);
-  if (!hasSlices) {
-    state.kindFilter = "ALL";
-    wrap.hidden = true;
-    return;
-  }
-  wrap.hidden = false;
-  const defs = [
-    ["ALL", "全部类型"],
-    ["model", "3D 模型"],
-    ["slice", "切片 .gcode.3mf"],
-  ];
-  defs.forEach(([k, label]) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "chip-btn" + (state.kindFilter === k ? " active" : "");
-    btn.textContent = label;
-    btn.addEventListener("click", () => {
-      state.kindFilter = k;
-      renderKindChips();
-      renderProjectsTree();
-    });
-    wrap.appendChild(btn);
-  });
+function refreshFilters() {
+  const select = $("sectionFilter");
+  const available = [...new Set(state.projects.map((p) => p.section))];
+  if (!available.includes(state.sectionFilter)) state.sectionFilter = "ALL";
+  select.replaceChildren(new Option("全部项目", "ALL"), ...available.map((k) => new Option(sections[k] || k, k)));
+  select.value = state.sectionFilter;
+  $("kindFilter").hidden = !state.projects.some((p) => p.slice_count);
+  if ($("kindFilter").hidden) $("kindFilter").value = "ALL";
 }
 
 function formatDuration(sec) {
-  const s = Math.max(0, Math.round(Number(sec) || 0));
-  if (!s) return "—";
-  const h = Math.floor(s / 3600);
-  const m = Math.round((s % 3600) / 60);
-  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  const minutes = Math.round(sec / 60);
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
+}
+
+function modifiedTime(seconds) {
+  const date = new Date(seconds * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  const year = date.getFullYear() === new Date().getFullYear() ? "" : date.getFullYear() + "-";
+  const label = `${year}${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const time = element("time", "", label);
+  time.dateTime = date.toISOString();
+  time.title = "最近更新 " + date.toLocaleString();
+  return time;
+}
+
+function setBreakableText(el, text) {
+  el.replaceChildren();
+  for (const part of text.split(/([_/])/)) {
+    el.append(part);
+    if (part === "_" || part === "/") el.append(document.createElement("wbr"));
+  }
+}
+
+function openCount(count) {
+  const badge = element("span", "open-count", String(count));
+  badge.title = `${count} 条未解决批注`;
+  badge.setAttribute("aria-label", badge.title);
+  return badge;
+}
+
+function navigate(projectId = null, folder = "") {
+  if (projectId !== state.navProjectId) {
+    state.directoryView = false;
+    collapsedFolders.clear();
+  }
+  state.navProjectId = projectId;
+  state.navFolderPath = folder;
+  $("searchInput").value = "";
+  renderProjectsTree();
+  $("projectsTree").scrollTop = 0;
+}
+
+function fileList(proj, files, showFolder = false) {
+  const ul = element("ul", "model-list");
+  for (const model of files) {
+    const li = document.createElement("li");
+    const button = element("button", "model-item-btn");
+    const dateStr = new Date((model.mtime || 0) * 1000).toLocaleString();
+    button.title = [model.rel, model.size_label, dateStr].filter(Boolean).join(" · ");
+    if (state.currentModel?.rel === model.rel) {
+      button.classList.add("active");
+      button.setAttribute("aria-current", "true");
+    }
+    const main = element("span", "nav-drill-main");
+    const title = element("span", "model-item-name");
+    setBreakableText(title, model.name);
+    main.append(title);
+    if (showFolder && model.folder !== ".") main.append(element("span", "model-item-folder", model.folder));
+    if (model.kind === "slice") button.append(icon("layers"));
+    button.append(main);
+    if (model.open_note_count) button.append(openCount(model.open_note_count));
+    button.addEventListener("click", () => {
+      setDrawerOpen(false);
+      openModel(proj, model);
+    });
+    li.append(button);
+    ul.append(li);
+  }
+  return ul;
+}
+
+function directoryButton(name, models, current, handler) {
+  const button = element("button", "nav-drill-btn");
+  button.classList.toggle("has-active", current);
+  const main = element("span", "nav-drill-main");
+  const title = element("span", "nav-drill-title");
+  setBreakableText(title, name);
+  main.append(title);
+  const formats = [...new Set(models.map((m) => m.kind === "slice" ? "切片" : m.format.toUpperCase()))];
+  const latest = models[0]?.mtime ? new Date(models[0].mtime * 1000).toLocaleString() : "";
+  const openTotal = models.reduce((sum, m) => sum + (m.open_note_count || 0), 0);
+  button.title = [name, `${models.length} 个文件 (${formats.join("/")})`, latest].filter(Boolean).join(" · ");
+  const trailing = element("span", "nav-drill-trailing");
+  if (openTotal) trailing.append(openCount(openTotal));
+  trailing.append(element("span", "count", String(models.length)), icon("chevron"));
+  button.append(main, trailing);
+  button.addEventListener("click", handler);
+  return button;
+}
+
+function renderFolders(container, proj, files) {
+  const path = state.navFolderPath;
+  const prefix = path ? path + "/" : "";
+  const crumbs = element("nav", "breadcrumb");
+  crumbs.setAttribute("aria-label", "当前目录");
+  const segments = path ? path.split("/") : [];
+  [proj.name, ...segments].forEach((name, index) => {
+    const btn = element("button", "", name);
+    btn.addEventListener("click", () => navigate(proj.id, segments.slice(0, index).join("/")));
+    if (index) crumbs.append("/");
+    crumbs.append(btn);
+  });
+  container.append(crumbs);
+  const direct = [];
+  const folders = new Map();
+  for (const file of files) {
+    const folder = file.folder === "." ? "" : file.folder;
+    if (folder === path) direct.push(file);
+    else if (folder.startsWith(prefix)) {
+      const name = folder.slice(prefix.length).split("/")[0];
+      if (!folders.has(name)) folders.set(name, []);
+      folders.get(name).push(file);
+    }
+  }
+  for (const [name, models] of folders) {
+    const current = models.some((m) => m.rel === state.currentModel?.rel);
+    const button = directoryButton(name, models, current, () => navigate(proj.id, prefix + name));
+    button.title = proj.id + "/" + prefix + name;
+    container.append(button);
+  }
+  container.append(fileList(proj, direct));
+}
+
+function renderFileGroups(container, proj, files, searching) {
+  const groups = new Map();
+  for (const file of files) {
+    if (!groups.has(file.folder)) groups.set(file.folder, []);
+    groups.get(file.folder).push(file);
+  }
+  for (const [folder, models] of groups) {
+    const group = element("details", "file-group");
+    group.open = searching || !collapsedFolders.has(folder);
+    const summary = element("summary", "");
+    summary.title = proj.id + "/" + folder;
+    summary.append(icon("chevron"), folder === "." ? "根目录" : folder,
+      element("span", "count", models.length));
+    group.append(summary, fileList(proj, models));
+    group.addEventListener("toggle", () => {
+      if (searching || !group.isConnected) return;
+      if (group.open) collapsedFolders.delete(folder);
+      else collapsedFolders.add(folder);
+    });
+    container.append(group);
+  }
 }
 
 function renderProjectsTree() {
   const container = $("projectsTree");
-  container.textContent = "";
-  const q = state.searchQuery.trim().toLowerCase();
-
-  const matchesKind = (m) => {
-    if (state.kindFilter === "ALL") return true;
-    const mk = m.kind || (m.format === "gcode.3mf" ? "slice" : "model");
-    return mk === state.kindFilter;
-  };
-
-  const filtered = state.projects
-    .map((p) => {
-      if (state.sectionFilter !== "ALL" && p.section !== state.sectionFilter) return null;
-      const projMatchesQ = !q || p.name.toLowerCase().includes(q);
-      const visibleModels = p.models.filter(
-        (m) => matchesKind(m) && (projMatchesQ || m.name.toLowerCase().includes(q))
-      );
-      if (!visibleModels.length) return null;
-      return { proj: p, visibleModels };
-    })
-    .filter(Boolean);
-
-  $("projectCountBadge").textContent = String(filtered.length);
-
-  if (!filtered.length) {
-    const empty = document.createElement("p");
-    empty.className = "note-empty";
-    empty.textContent = "未找到匹配的 3D 模型或切片文件（支持 STEP / GLB / STL / .gcode.3mf）";
-    container.appendChild(empty);
-    return;
-  }
-
-  filtered.forEach(({ proj, visibleModels }, idx) => {
-    const details = document.createElement("details");
-    details.className = "proj-group";
-    const isCurrentProj = state.currentProject?.id === proj.id;
-    details.open = isCurrentProj || (idx === 0 && !state.currentProject) || Boolean(q) || state.kindFilter === "slice";
-
-    const summary = document.createElement("summary");
-    summary.className = "proj-summary";
-
-    const nameSpan = document.createElement("span");
-    nameSpan.className = "proj-name";
-    nameSpan.textContent = proj.name;
-    summary.appendChild(nameSpan);
-
-    const metaRow = document.createElement("span");
-    metaRow.className = "proj-meta-row";
-    if (proj.note_count > 0) {
-      const nb = document.createElement("span");
-      nb.className = "pill-badge accent";
-      nb.textContent = `📍${proj.note_count}`;
-      metaRow.appendChild(nb);
+  const scroll = container.scrollTop;
+  container.replaceChildren();
+  const q = $("searchInput").value.trim().toLowerCase();
+  const kind = $("kindFilter").value;
+  const active = state.projects.find((p) => p.id === state.navProjectId);
+  if (!active) state.navProjectId = null;
+  setBreakableText($("railTitle"), active?.name || "项目");
+  $("railTitle").title = active?.id || "按最近更新排序";
+  $("searchInput").placeholder = "搜索…";
+  $("sectionFilter").hidden = Boolean(active) || $("sectionFilter").length < 3;
+  $("railBackBtn").hidden = !active;
+  $("railBackBtn").title = state.navFolderPath ? "返回上一级目录" : "返回项目列表";
+  $("railBackBtn").setAttribute("aria-label", $("railBackBtn").title);
+  const toggle = $("folderViewBtn");
+  toggle.hidden = !active;
+  toggle.title = state.directoryView ? "切换分组视图" : "切换目录视图";
+  toggle.setAttribute("aria-label", toggle.title);
+  toggle.replaceChildren(icon(state.directoryView ? "list" : "folder"));
+  let count = 0;
+  for (const proj of active ? [active] : state.projects) {
+    if (!active && state.sectionFilter !== "ALL" && proj.section !== state.sectionFilter) continue;
+    const matches = !q || (!active && proj.name.toLowerCase().includes(q));
+    const files = proj.models.filter((m) => (kind === "ALL" || m.kind === kind) &&
+      (matches || (m.folder + "/" + m.name).toLowerCase().includes(q)));
+    files.sort((a, b) => b.mtime - a.mtime || names.compare(b.name, a.name));
+    if (!files.length) continue;
+    if (active) {
+      count = files.length;
+      if (state.directoryView && !q) renderFolders(container, proj, files);
+      else renderFileGroups(container, proj, files, Boolean(q));
+    } else {
+      count++;
+      const button = directoryButton(proj.name, files, state.currentProject?.id === proj.id, () => navigate(proj.id));
+      button.title = proj.id;
+      container.append(button);
+      if (q) container.append(fileList(proj, files, true));
     }
-    const mb = document.createElement("span");
-    mb.className = "pill-badge";
-    mb.textContent = String(visibleModels.length);
-    metaRow.appendChild(mb);
-    summary.appendChild(metaRow);
-    details.appendChild(summary);
+  }
+  $("projectCountBadge").textContent = count;
+  if (!count) container.append(element("p", "note-empty", "没有匹配的文件"));
+  container.scrollTop = scroll;
+}
 
-    const ul = document.createElement("ul");
-    ul.className = "model-list";
-
-    visibleModels.forEach((m) => {
-      const li = document.createElement("li");
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "model-item-btn" + (state.currentModel?.rel === m.rel ? " active" : "");
-
-      const title = document.createElement("span");
-      title.className = "model-item-name";
-      title.textContent = m.name;
-      btn.appendChild(title);
-
-      const right = document.createElement("span");
-      right.className = "proj-meta-row";
-      if (m.note_count > 0) {
-        const nc = document.createElement("span");
-        nc.className = "pill-badge accent";
-        nc.textContent = String(m.note_count);
-        right.appendChild(nc);
-      }
-      const isSlice = m.kind === "slice" || m.format === "gcode.3mf";
-      const fmt = document.createElement("span");
-      fmt.className = `fmt-tag ${isSlice ? "slice" : m.format}`;
-      fmt.textContent = isSlice ? "切片" : m.format;
-      right.appendChild(fmt);
-      btn.appendChild(right);
-
-      btn.addEventListener("click", () => {
-        openModel(proj, m);
-        setDrawerOpen(false);
-      });
-
-      li.appendChild(btn);
-      ul.appendChild(li);
-    });
-
-    details.appendChild(ul);
-    container.appendChild(details);
-  });
+function highlightRow(id) {
+  const previous = $("partsList").querySelector(".highlighted");
+  const row = id && document.getElementById("part-" + id);
+  if (previous === row) return;
+  previous?.classList.remove("highlighted");
+  if (row) {
+    row.classList.add("highlighted");
+    if (!$("inspPanel-parts").hidden) row.scrollIntoView({ block: "nearest" });
+  }
 }
 
 function renderPartsList(parts) {
   const ul = $("partsList");
-  ul.textContent = "";
-  $("partsBadge").textContent = String(parts.length);
-
-  if (!parts.length) {
-    const li = document.createElement("li");
-    li.className = "note-empty";
-    li.textContent = "加载模型后显示所有零件，可单独隐藏/隔离检查内部细节。";
-    ul.appendChild(li);
-    return;
-  }
-
-  parts.forEach((part) => {
-    const li = document.createElement("li");
-    li.className = "part-row" + (part.visible ? "" : " hidden-part");
-
+  const query = $("partSearch").value.toLowerCase().trim();
+  viewer.highlightPart(null);
+  const scroll = ul.scrollTop;
+  ul.replaceChildren();
+  $("partsBadge").textContent = parts.length;
+  for (const part of parts) {
+    if (!part.name.toLowerCase().includes(query)) continue;
+    const li = element("li", "part-row");
+    li.id = "part-" + part.id;
+    li.title = part.name;
+    li.classList.toggle("hidden-part", !part.visible);
     if (part.readOnly) {
-      const span = document.createElement("span");
-      span.className = "part-name-btn";
-      span.style.cursor = "default";
-      span.textContent = `🧩 ${part.name}`;
-      li.appendChild(span);
-      ul.appendChild(li);
-      return;
+      li.append(icon("cube"), element("span", "part-name-btn", part.name));
+    } else {
+      const isolated = viewer.isolatedId === part.id;
+      const isolate = () => {
+        viewer.isolatePart(part.id);
+        renderPartsList(parts);
+      };
+      const name = element("button", "part-name-btn");
+      setBreakableText(name, part.name);
+      name.title = part.name;
+      name.addEventListener("click", isolate);
+      const solo = action("fit", isolated ? "取消独显" : "独显", isolate);
+      solo.setAttribute("aria-pressed", String(isolated));
+      const eye = action(part.visible ? "eye" : "hidden", part.visible ? "隐藏" : "显示", () => {
+        viewer.setPartVisible(part.id, !part.visible);
+        renderPartsList(parts);
+      });
+      li.append(name, solo, eye);
+      li.addEventListener("pointerenter", () => viewer.highlightPart(part.id));
+      li.addEventListener("pointerleave", () => viewer.highlightPart(null));
+      li.addEventListener("focusin", () => viewer.highlightPart(part.id));
+      li.addEventListener("focusout", () => viewer.highlightPart(null));
     }
-
-    const nameBtn = document.createElement("button");
-    nameBtn.type = "button";
-    nameBtn.className = "part-name-btn";
-    nameBtn.textContent = part.name;
-    nameBtn.title = "点击隔离查看此零件（再次点「全部显示」恢复）";
-    nameBtn.addEventListener("click", () => {
-      viewer.isolatePart(part.id);
-      renderPartsList(viewer.partEntries);
-      showToast(`已隔离显示：${part.name}`);
-    });
-
-    const eyeBtn = document.createElement("button");
-    eyeBtn.type = "button";
-    eyeBtn.className = "btn compact";
-    eyeBtn.textContent = part.visible ? "隐藏" : "显示";
-    eyeBtn.addEventListener("click", () => {
-      viewer.setPartVisible(part.id, !part.visible);
-      renderPartsList(viewer.partEntries);
-    });
-
-    li.appendChild(nameBtn);
-    li.appendChild(eyeBtn);
-    ul.appendChild(li);
-  });
+    ul.append(li);
+  }
+  if (!ul.children.length) ul.append(element("li", "note-empty", query ? "没有匹配的零件" : "当前文件没有零件"));
+  ul.scrollTop = scroll;
 }
 
 function renderPreviewsGallery(proj) {
@@ -312,7 +513,13 @@ function renderPreviewsGallery(proj) {
   });
 }
 
+function showFeatures(visible) {
+  $("sliceFeatureChips").hidden = !visible;
+  $("featuresBtn").setAttribute("aria-expanded", String(visible));
+}
+
 function setSliceUiVisible(visible) {
+  showFeatures(false);
   $("sliceAuditBar").hidden = !visible;
   $("sliceControlsBar").hidden = !visible;
   $("edgesToggleBtn").hidden = visible;
@@ -344,6 +551,7 @@ function renderSliceAuditBar(sliceInfo, activePlate) {
     const s = document.createElement("span");
     s.className = `audit-pill ${cls}`.trim();
     s.textContent = text;
+    if (cls && cls !== "ok") s.prepend(icon("warning"));
     badges.appendChild(s);
     return s;
   };
@@ -354,9 +562,9 @@ function renderSliceAuditBar(sliceInfo, activePlate) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "audit-pill danger";
-    btn.style.cursor = "pointer";
     btn.title = "点击跳转至悬空起始层并聚焦问题位置";
-    btn.textContent = `🚨 悬空必炒面风险 (${a.floating_issues.length}处 · 第${first.layer}层) 定位`;
+    btn.textContent = `悬空风险 (${a.floating_issues.length}处 · 第${first.layer}层) 定位`;
+    btn.prepend(icon("warning"));
     btn.addEventListener("click", () => {
       syncLayerReadout(first.layer);
       if (Array.isArray(first.pos_mm) && first.pos_mm.length === 3) {
@@ -366,34 +574,34 @@ function renderSliceAuditBar(sliceInfo, activePlate) {
     });
     badges.appendChild(btn);
   } else {
-    addPill("✅ 无悬空风险", "ok");
+    addPill("未检出悬空", "ok");
   }
 
   if (a.has_support) {
-    addPill(`⚠️ 含支撑 ${a.support_extrusion_m}m`, "warn");
+    addPill(`含支撑 ${a.support_extrusion_m}m`, "warn");
   } else {
-    addPill("✅ 0 支撑", "ok");
+    addPill("0 支撑", "ok");
   }
 
   if (a.has_brim) {
-    addPill(`🚨 含粘附片 Brim (${a.brim_extrusion_m}m)`, "danger");
+    addPill(`Brim (${a.brim_extrusion_m}m)`, "danger");
   } else {
-    addPill("✅ 0 Brim", "ok");
+    addPill("0 Brim", "ok");
   }
 
   if (a.is_outside) {
-    addPill("🚨 模型越界!", "danger");
+    addPill("超出热床", "danger");
   }
 
   if (a.ams_load_ok === false) {
-    addPill("🚨 缺 AMS 上料!", "danger");
+    addPill("缺 AMS 上料", "danger");
   }
 
   if (activePlate.prediction_sec > 0) {
-    addPill(`⏱ ${formatDuration(activePlate.prediction_sec)}`);
+    addPill(`${formatDuration(activePlate.prediction_sec)}`);
   }
   if (activePlate.weight_g > 0) {
-    addPill(`⚖️ ${activePlate.weight_g} g`);
+    addPill(`${activePlate.weight_g} g`);
   }
   addPill(`层数 ${activePlate.layer_count}`);
 
@@ -405,7 +613,7 @@ function renderSliceAuditBar(sliceInfo, activePlate) {
     fils.forEach((f) => {
       const dot = document.createElement("span");
       dot.className = "filament-dot";
-      dot.style.background = f.color || "#888";
+      dot.style.backgroundColor = f.color || "#888";
       dot.title = `${f.type} ${f.used_g}g`;
       pill.appendChild(dot);
     });
@@ -429,12 +637,13 @@ function renderSliceFeatureChips(activePlate) {
     const btn = document.createElement("button");
     btn.type = "button";
     const isOn = !visSet || visSet.has(f.id);
+    btn.setAttribute("aria-pressed", String(isOn));
     btn.className = "feat-chip" + (isOn ? "" : " off");
     btn.dataset.featId = String(f.id);
 
     const sw = document.createElement("span");
     sw.className = "feat-swatch";
-    sw.style.background = f.color;
+    sw.style.backgroundColor = f.color;
     btn.appendChild(sw);
 
     const lbl = document.createElement("span");
@@ -490,103 +699,127 @@ function openPlateImageDialog() {
   $("plateImgDialog").showModal();
 }
 
+let modelRequest;
+let plateRequest;
+
+function showFailure(message, retry) {
+  $("stageLoading").hidden = true;
+  $("stageEmpty").hidden = false;
+  $("stageMessage").textContent = message;
+  $("retryBtn").hidden = false;
+  $("retryBtn").onclick = retry;
+}
+
 async function selectSlicePlate(plateIdx) {
   const info = state.currentSliceInfo;
   const model = state.currentModel;
   if (!info || !model) return;
-  const pl = (info.plates || []).find((p) => p.index === plateIdx) || info.plates?.[0];
-  if (!pl) return;
-
+  const pl = info.plates.find((p) => p.index === plateIdx) || info.plates[0];
+  if (!pl) throw new Error("找不到可用的切片盘");
+  plateRequest?.abort();
+  plateRequest = new AbortController();
+  const { signal } = plateRequest;
   state.currentSlicePlateIdx = pl.index;
+  state.draftPin = null;
+  comments.setDraftPin(null);
+  sketchPad.clear();
+  hideSketchGhost();
   renderSliceAuditBar(info, pl);
-
+  $("stageEmpty").hidden = true;
   $("stageLoading").hidden = false;
-  $("stageLoadingText").textContent = `正在渲染第 ${pl.index} 盘 3D 刀路（${pl.layer_count} 层）…`;
+  $("stageBoundsBadge").hidden = true;
+  $("stageLoadingText").textContent = `正在渲染第 ${pl.index} 盘刀路 · ${pl.layer_count} 层`;
   try {
     const tpUrl = `/api/slice-toolpath/${encodeRelPath(model.rel)}?plate=${pl.index}`;
-    const res = await viewer.loadSliceToolpath(tpUrl, pl, info.feature_palette);
+    const res = await viewer.loadSliceToolpath(tpUrl, pl, info.feature_palette, signal);
+    if (signal.aborted) return;
     state.currentBoundsMm = res.cadBounds;
-
     const slider = $("sliceLayerSlider");
-    slider.min = "1";
     slider.max = String(Math.max(1, res.numLayers));
-    slider.value = String(Math.max(1, res.numLayers));
     syncLayerReadout(res.numLayers);
-
     document.querySelectorAll("[data-slice-focus]").forEach((b) => {
       b.classList.toggle("active", b.dataset.sliceFocus === "all");
     });
     renderSliceFeatureChips(pl);
     viewer.setSavedNotes(state.notes);
     comments.render(state.notes, currentContextMeta());
-  } catch (err) {
-    showToast(`刀路加载失败：${err.message}`);
-  } finally {
     $("stageLoading").hidden = true;
+  } catch (err) {
+    if (!signal.aborted) showFailure("刀路加载失败 · " + err.message, () => selectSlicePlate(pl.index));
   }
 }
 
 async function openModel(proj, model) {
+  modelRequest?.abort();
+  plateRequest?.abort();
+  modelRequest = new AbortController();
+  const { signal } = modelRequest;
   state.currentProject = proj;
   state.currentModel = model;
   state.currentBoundsMm = null;
   state.currentSliceInfo = null;
+  state.notes = [];
   state.draftPin = null;
+  state.draftSketchAnalysis = null;
+  hideSketchGhost();
+  sketchPad.clear({ silent: true });
+  viewer.clearModel();
+  comments.clearInput();
   comments.setDraftPin(null);
-
-  const isSlice = model.kind === "slice" || model.format === "gcode.3mf";
+  comments.setDraftSketchStatus(null);
+  comments.render([], null);
+  $("partSearch").value = "";
+  renderPartsList([]);
+  syncSketchDockState();
+  const isSlice = model.kind === "slice";
   setSliceUiVisible(isSlice);
-
-  // Sync URL query for shareable LAN deep links (?file=...)
+  $("slicePlateTabs").replaceChildren();
+  $("sliceAuditBadges").replaceChildren();
+  $("sliceFeatureChips").replaceChildren();
+  $("slicePlateImgBtn").hidden = true;
   const nextUrl = new URL(window.location.href);
   nextUrl.searchParams.set("file", model.rel);
   window.history.replaceState(null, "", nextUrl);
-
-  $("stageProjectCrumb").textContent = proj.name;
-  $("stageModelTitle").textContent = model.name;
+  document.title = model.name + " · CAD 审阅台";
+  $("stageProjectCrumb").textContent = model.folder === "." ? proj.name : proj.name + " / " + model.folder;
+  $("stageProjectCrumb").title = $("stageModelTitle").title = model.rel;
+  setBreakableText($("stageModelTitle"), model.name);
   $("stageBoundsBadge").hidden = true;
   $("stageEmpty").hidden = true;
   $("stageLoading").hidden = false;
-  $("stageLoadingText").textContent = isSlice
-    ? `正在解析切片 ${model.name}（提取多盘信息、支撑/Brim 审计与 3D 刀路）…`
-    : model.format === "step" || model.format === "stp" || model.format === "xbf"
-      ? `正在转换并加载 ${model.name}（首次打开 STEP 需约 0.5–2 秒，后续秒开）…`
-      : `正在加载 ${model.name}…`;
-
-  const dlBtn = $("downloadModelBtn");
-  dlBtn.hidden = false;
-  dlBtn.href = `/api/raw/${encodeRelPath(model.rel)}?download=1`;
-
+  const convert = !["glb", "stl"].includes(model.format);
+  $("stageLoadingText").textContent = isSlice ? "解析切片…"
+    : convert ? `转换 ${model.format.toUpperCase()}…` : "加载中…";
+  $("downloadModelBtn").hidden = false;
+  $("downloadModelBtn").href = `/api/raw/${encodeRelPath(model.rel)}?download=1`;
   renderProjectsTree();
   renderPreviewsGallery(proj);
-
+  loadReport(model, signal).catch(() => {});
   try {
+    const notes = apiJson(`/api/notes?file=${encodeURIComponent(model.rel)}`, { signal });
     if (isSlice) {
       const [sliceInfo, notesData] = await Promise.all([
-        apiJson(`/api/slice-info/${encodeRelPath(model.rel)}`),
-        apiJson(`/api/notes?file=${encodeURIComponent(model.rel)}`),
+        apiJson(`/api/slice-info/${encodeRelPath(model.rel)}`, { signal }), notes,
       ]);
+      if (signal.aborted) return;
       state.currentSliceInfo = sliceInfo;
       state.notes = notesData.notes || [];
-      const firstPlate = sliceInfo.plates?.[0]?.index || 1;
-      await selectSlicePlate(firstPlate);
+      await selectSlicePlate(sliceInfo.plates?.[0]?.index);
     } else {
       const viewUrl = `/api/model-view/${encodeRelPath(model.rel)}`;
-      const [loadResult, notesData] = await Promise.all([
-        viewer.loadModel(viewUrl, model.format),
-        apiJson(`/api/notes?file=${encodeURIComponent(model.rel)}`),
-      ]);
-
+      const [loadResult, notesData] = await Promise.all([viewer.loadModel(viewUrl, model.format, signal), notes]);
+      if (signal.aborted) return;
       state.currentBoundsMm = loadResult.cadBounds;
       state.notes = notesData.notes || [];
       viewer.setSavedNotes(state.notes);
       comments.render(state.notes, currentContextMeta());
+      $("stageLoading").hidden = true;
     }
   } catch (err) {
-    showToast(`加载失败：${err.message}`);
-    $("stageEmpty").hidden = false;
-  } finally {
-    $("stageLoading").hidden = true;
+    if (signal.aborted) return;
+    modelRequest.abort();
+    viewer.clearModel();
+    showFailure("加载失败 · " + err.message, () => openModel(proj, model));
   }
 }
 
@@ -604,8 +837,8 @@ async function loadProjects({ forceRescan = false, openInitial = false } = {}) {
     ? await apiJson("/api/rescan", { method: "POST" })
     : await apiJson("/api/projects");
   state.projects = data.projects || [];
-  renderSectionChips();
-  renderKindChips();
+  state.projects.sort((a, b) => b.latest_mtime - a.latest_mtime);
+  refreshFilters();
   renderProjectsTree();
 
   if (openInitial && state.projects.length) {
@@ -615,15 +848,21 @@ async function loadProjects({ forceRescan = false, openInitial = false } = {}) {
         const hit = proj.models.find((m) => m.rel === wantedRel);
         if (hit) {
           state.sectionFilter = proj.section;
-          renderSectionChips();
+          state.navProjectId = proj.id;
+          state.navFolderPath = "";
+          refreshFilters();
           await openModel(proj, hit);
+          $("projectsTree").querySelector(".active")?.scrollIntoView({ block: "nearest" });
           return;
         }
       }
     }
     const firstProj = state.projects.find((p) => p.section === state.sectionFilter) || state.projects[0];
     if (firstProj && firstProj.models.length) {
-      await openModel(firstProj, firstProj.models[0]);
+      const firstModel = firstProj.models[0];
+      state.navProjectId = firstProj.id;
+      state.navFolderPath = "";
+      await openModel(firstProj, firstModel);
     }
   }
 }
@@ -657,13 +896,50 @@ async function openLanDialog() {
   });
 
   $("lanConverterStatus").textContent = info.cad_converter_available
-    ? "✅ 后端 STEP / XBF / 3MF → GLB 自动转换引擎已就绪（保留零件树与材质颜色）"
-    : "⚠️ 未检测到 cad CLI，当前仅直接支持 GLB / STL 浏览";
+    ? "CAD 转换就绪 · STEP / XBF / 3MF"
+    : "仅直读 GLB / STL";
 
   $("lanDialog").showModal();
 }
 
+function revealNotes() {
+  $("studioShell").classList.remove("right-collapsed");
+  activateInspectorTab("notes");
+}
+
+function clearDraftPin() {
+  state.draftPin = null;
+  viewer.setDraftPin(null);
+  viewer.clearMeasure();
+  comments.setDraftPin(null);
+}
+
+async function updateNote(note, changes) {
+  const request = modelRequest;
+  const file = state.currentModel.rel;
+  const endpoint = "/api/notes/" + encodeURIComponent(note.id);
+  try {
+    const result = changes ? await apiJson(endpoint, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ file, ...changes }),
+    }) : await apiJson(endpoint + "?file=" + encodeURIComponent(file), { method: "DELETE" });
+    if (request !== modelRequest) return false;
+    if (state.ghostNote?.id === note.id) hideSketchGhost();
+    state.notes = result.notes;
+    viewer.setSavedNotes(state.notes);
+    comments.render(state.notes, currentContextMeta());
+    if (!changes) showToast("已删除批注");
+    loadProjects().catch(() => {});
+    return true;
+  } catch (err) {
+    showToast("更新失败 · " + err.message);
+    return false;
+  }
+}
+
 async function bootstrap() {
+  initIcons();
   initDialogs();
   initThemeToggle({
     onThemeChange: (scheme) => viewer?.setTheme(scheme),
@@ -676,20 +952,34 @@ async function bootstrap() {
     onPickPin: (pin) => {
       state.draftPin = pin;
       comments.setDraftPin(pin);
-      activateInspectorTab("notes");
-      comments.focusInput();
-      showToast(`已选中 3D 点 (${pin.pos[0]}, ${pin.pos[1]}, ${pin.pos[2]}) mm`);
+      if (matchMedia("(pointer: fine)").matches) $("noteInput").focus({ preventScroll: true });
     },
     onMeasureUpdate: (measurePin) => {
+      if (!measurePin) {
+        state.draftPin = null;
+        viewer.setDraftPin(null);
+        comments.setDraftPin(null);
+        return;
+      }
       state.draftPin = measurePin;
       comments.setDraftPin(measurePin);
       activateInspectorTab("notes");
       showToast(`两点距离 ${measurePin.measure.dist.toFixed(2)} mm，可直接写批注保存`);
     },
-    onSelectNotePin: (note) => {
-      activateInspectorTab("notes");
+    onSelectNotePin: (note, idx) => {
+      revealNotes();
       comments.setActiveNote(note.id, { scrollIntoView: true });
+      if (note.kind === "sketch" || note.sketch?.image_url) {
+        const realIdx = typeof idx === "number" ? idx : state.notes.findIndex((x) => x.id === note.id);
+        showSketchGhost(note, Math.max(0, realIdx));
+      } else {
+        hideSketchGhost();
+      }
     },
+    onOrbitInteract: () => {
+      if (state.ghostNote) hideSketchGhost();
+    },
+    onHoverPart: highlightRow,
     onPartsReady: (parts) => renderPartsList(parts),
     onBoundsReady: (bounds) => {
       const badge = $("stageBoundsBadge");
@@ -699,25 +989,56 @@ async function bootstrap() {
   });
   viewer.setTheme(getResolvedScheme());
 
+  sketchPad = new SketchPad({
+    hostEl: $("viewportCanvasHost"),
+    canvasEl: $("sketchCanvas"),
+    stageEl: $("viewportStage"),
+    onStrokesChange: () => {
+      refreshDraftSketchAnalysis();
+    },
+    onRequestSave: () => {
+      submitSketchNote({ text: comments.getInputText(), tag: comments.getSelectedTag() });
+    },
+    onRequestExit: () => {
+      setMode("orbit");
+    },
+  });
+  initToolbarFocusgroupFallback($("sketchDock"));
+
   comments = new CommentsPanel({
-    onJumpNote: (note) => {
+    onJumpNote: (note, idx) => {
+      if (state.mode === "sketch") setMode("orbit");
       viewer.focusNote(note);
       comments.setActiveNote(note.id);
+      if (note.kind === "sketch" || note.sketch?.image_url) {
+        const realIdx = typeof idx === "number" ? idx : state.notes.findIndex((x) => x.id === note.id);
+        showSketchGhost(note, Math.max(0, realIdx));
+      } else {
+        hideSketchGhost();
+      }
     },
-    onPickPinMode: () => {
-      setMode(state.mode === "pin" ? "orbit" : "pin");
+    onOpenSketchLightbox: (note, idx) => {
+      openSketchLightbox(note, idx);
     },
-    onClearDraftPin: () => {
-      state.draftPin = null;
-      viewer.setDraftPin(null);
-      viewer.clearMeasure();
-      comments.setDraftPin(null);
+    onCompose: revealNotes,
+    onCancel: () => {
+      clearDraftPin();
+      sketchPad.clear();
+    },
+    onClearDraftPin: clearDraftPin,
+    onClearDraftSketch: () => {
+      sketchPad.clear();
+      showToast("已清空笔迹，现在可以旋转调整视角");
+    },
+    onSubmitSketch: async ({ text, tag }) => {
+      await submitSketchNote({ text, tag });
     },
     onSubmitNote: async ({ text, tag }) => {
       if (!state.currentModel) {
         showToast("请先选择一个 3D 模型");
         return;
       }
+      const request = modelRequest;
       try {
         const res = await apiJson("/api/notes", {
           method: "POST",
@@ -730,6 +1051,7 @@ async function bootstrap() {
             pin: state.draftPin,
           }),
         });
+        if (request !== modelRequest) return;
         state.notes = res.notes || [];
         state.draftPin = null;
         viewer.setDraftPin(null);
@@ -748,47 +1070,113 @@ async function bootstrap() {
         showToast(`保存失败：${err.message}`);
       }
     },
-    onToggleResolved: async (note) => {
-      if (!state.currentModel) return;
-      try {
-        const res = await apiJson(`/api/notes/${encodeURIComponent(note.id)}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            file: state.currentModel.rel,
-            resolved: !note.resolved,
-          }),
-        });
-        state.notes = res.notes || [];
-        viewer.setSavedNotes(state.notes);
-        comments.render(state.notes, currentContextMeta());
-      } catch (err) {
-        showToast(`更新失败：${err.message}`);
-      }
-    },
-    onDeleteNote: async (noteId) => {
-      if (!state.currentModel) return;
-      try {
-        const res = await apiJson(
-          `/api/notes/${encodeURIComponent(noteId)}?file=${encodeURIComponent(state.currentModel.rel)}`,
-          { method: "DELETE" }
-        );
-        state.notes = res.notes || [];
-        viewer.setSavedNotes(state.notes);
-        comments.render(state.notes, currentContextMeta());
-        showToast("已删除批注");
-        loadProjects({ forceRescan: false, openInitial: false }).catch(() => {});
-      } catch (err) {
-        showToast(`删除失败：${err.message}`);
-      }
-    },
+    onToggleResolved: (note) => updateNote(note, { resolved: !note.resolved }),
+    onEdit: updateNote,
+    onDeleteNote: (id) => updateNote({ id }, null),
+  });
+
+  // Floating Apple Pencil Sketch Dock Controls
+  document.querySelectorAll("[data-sketch-tool]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tool = btn.dataset.sketchTool;
+      sketchPad.setTool(tool);
+      document.querySelectorAll("[data-sketch-tool]").forEach((b) => {
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
+    });
+  });
+
+  document.querySelectorAll("[data-sketch-color]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const color = btn.dataset.sketchColor;
+      sketchPad.setColor(color);
+      document.querySelectorAll("[data-sketch-color]").forEach((b) => {
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
+    });
+  });
+
+  $("sketchViewBtn").addEventListener("click", (event) => {
+    if (sketchPad.hasStrokes()) return showToast("保存或清空笔迹后可切换视角");
+    const button = event.currentTarget;
+    button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+  });
+  $("sketchFingerToggleBtn").addEventListener("click", (e) => {
+    const next = !sketchPad.fingerDrawMode;
+    sketchPad.setFingerDrawMode(next);
+    const btn = e.currentTarget;
+    btn.setAttribute("aria-pressed", String(next));
+    btn.replaceChildren(icon("hand"), element("span", "tool-label", next ? "手绘开" : "手绘关"));
+    syncSketchDockState();
+    showToast(next ? "已开启手指绘制" : "已关闭手指绘制，可用 Apple Pencil 绘制");
+  });
+
+  $("sketchUndoBtn").addEventListener("click", (e) => {
+    if (e.currentTarget.getAttribute("aria-disabled") === "true") return;
+    sketchPad.undo();
+  });
+
+  $("sketchClearBtn").addEventListener("click", (e) => {
+    if (e.currentTarget.getAttribute("aria-disabled") === "true") return;
+    sketchPad.clear();
+    showToast("已清空笔迹，现在可以旋转调整视角");
+  });
+
+  $("sketchQuickSaveBtn").addEventListener("click", (e) => {
+    if (e.currentTarget.getAttribute("aria-disabled") === "true") return;
+    submitSketchNote({ text: comments.getInputText(), tag: comments.getSelectedTag() });
+  });
+
+  $("sketchExitBtn").addEventListener("click", () => setMode("orbit"));
+
+  // Ghost overlay & Sketch Lightbox Dialog actions
+  $("sketchGhostHideBtn").addEventListener("click", () => hideSketchGhost());
+  $("sketchGhostLightboxBtn").addEventListener("click", () => {
+    if (state.ghostNote) openSketchLightbox(state.ghostNote, state.ghostIdx);
+  });
+
+  $("sketchLightboxJumpBtn").addEventListener("click", () => {
+    const n = state.lightboxNote;
+    const idx = state.lightboxIdx;
+    $("sketchLightboxDialog").close();
+    if (n) {
+      if (state.mode === "sketch") setMode("orbit");
+      viewer.focusNote(n);
+      comments.setActiveNote(n.id, { scrollIntoView: true });
+      showSketchGhost(n, idx);
+    }
+  });
+
+  $("sketchLightboxCopyBtn").addEventListener("click", () => {
+    if (state.lightboxNote) {
+      comments.copySingleForAI(state.lightboxNote, state.lightboxIdx);
+    }
   });
 
   // Topbar & rail controls
+  $("helpBtn").addEventListener("click", () => $("helpDialog").showModal());
+  $("sectionToggle").addEventListener("click", () => {
+    if (!$("sectionSliders").childElementCount) {
+      viewer.toggleSection("Z");
+      return;
+    }
+    $("sectionSliders").hidden = !$("sectionSliders").hidden;
+    $("sectionToggle").setAttribute("aria-expanded", String(!$("sectionSliders").hidden));
+  });
+  $("sectionReset").addEventListener("click", () => viewer.setSections());
+  document.querySelectorAll("[data-axis]").forEach((btn) => {
+    btn.addEventListener("click", () => viewer.toggleSection(btn.dataset.axis));
+  });
+  $("projectionBtn").addEventListener("click", () => {
+    if (sketchPad.hasStrokes()) return showToast("保存或清空笔迹后可切换投影");
+    hideSketchGhost();
+    viewer.setProjection(!viewer.camera.isOrthographicCamera);
+  });
   $("drawerToggleBtn").addEventListener("click", () => {
     const open = !$("studioShell").classList.contains("drawer-open");
     setDrawerOpen(open);
   });
+  matchMedia("(min-width: 1280px)").addEventListener("change", () => setDrawerOpen(false));
   $("drawerBackdrop").addEventListener("click", () => setDrawerOpen(false));
 
   $("leftCollapseBtn").addEventListener("click", () => {
@@ -804,38 +1192,59 @@ async function bootstrap() {
     btn.addEventListener("click", () => setMode(btn.dataset.mode));
   });
 
-  document.querySelectorAll(".insp-tab").forEach((tab) => {
+  const tabs = [...document.querySelectorAll(".insp-tab")];
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("keydown", (e) => {
+      const choices = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 };
+      if (!(e.key in choices)) return;
+      e.preventDefault();
+      const target = tabs[(choices[e.key] + tabs.length) % tabs.length];
+      target.click();
+      target.focus();
+    });
     tab.addEventListener("click", () => activateInspectorTab(tab.dataset.insp));
   });
 
+  $("viewSelect").addEventListener("change", (event) => {
+    const preset = event.target.value;
+    if (preset) document.querySelector(`[data-cam="${preset}"]`).click();
+  });
   document.querySelectorAll("[data-cam]").forEach((btn) => {
-    btn.addEventListener("click", () => viewer.setCameraPreset(btn.dataset.cam, true));
+    btn.addEventListener("click", () => {
+      if (state.mode === "sketch" && sketchPad?.hasStrokes()) {
+        showToast("已有笔迹，请先点「清空」或保存后再切换视角");
+        return;
+      }
+      if (state.ghostNote) hideSketchGhost();
+      viewer.setCameraPreset(btn.dataset.cam, true);
+      $("sketchViewBtn").setAttribute("aria-expanded", "false");
+    });
   });
 
   $("edgesToggleBtn").addEventListener("click", (e) => {
     const next = !viewer.showEdges;
     viewer.setEdgesVisible(next);
-    e.currentTarget.classList.toggle("active-toggle", next);
+    e.currentTarget.setAttribute("aria-pressed", String(next));
   });
   $("xrayToggleBtn").addEventListener("click", (e) => {
     const next = !viewer.xrayMode;
     viewer.setXray(next);
-    e.currentTarget.classList.toggle("active-toggle", next);
+    e.currentTarget.setAttribute("aria-pressed", String(next));
   });
   $("wireToggleBtn").addEventListener("click", (e) => {
     const next = !viewer.wireMode;
     viewer.setWireframe(next);
-    e.currentTarget.classList.toggle("active-toggle", next);
+    e.currentTarget.setAttribute("aria-pressed", String(next));
   });
   $("gridToggleBtn").addEventListener("click", (e) => {
     const next = !viewer.showGrid;
     viewer.setGridVisible(next);
-    e.currentTarget.classList.toggle("active-toggle", next);
+    e.currentTarget.setAttribute("aria-pressed", String(next));
   });
   $("pinsVisibleBtn").addEventListener("click", (e) => {
     const next = !viewer.showPins;
     viewer.setPinsVisible(next);
-    e.currentTarget.classList.toggle("active-toggle", next);
+    e.currentTarget.setAttribute("aria-pressed", String(next));
   });
 
   $("showAllPartsBtn").addEventListener("click", () => {
@@ -843,19 +1252,46 @@ async function bootstrap() {
     renderPartsList(viewer.partEntries);
   });
 
-  $("searchInput").addEventListener("input", (e) => {
-    state.searchQuery = e.target.value;
+  $("railBackBtn").addEventListener("click", () => {
+    if (!state.navFolderPath) navigate();
+    else navigate(state.navProjectId, state.navFolderPath.split("/").slice(0, -1).join("/"));
+  });
+  $("folderViewBtn").addEventListener("click", () => {
+    state.directoryView = !state.directoryView;
+    navigate(state.navProjectId);
+  });
+  $("sectionFilter").addEventListener("change", (event) => {
+    state.sectionFilter = event.target.value;
     renderProjectsTree();
+    $("projectsTree").scrollTop = 0;
+  });
+  $("kindFilter").addEventListener("change", () => {
+    state.navFolderPath = "";
+    renderProjectsTree();
+    $("projectsTree").scrollTop = 0;
+  });
+  $("partSearch").addEventListener("input", () => renderPartsList(viewer.partEntries));
+  $("searchInput").addEventListener("input", () => {
+    renderProjectsTree();
+    $("projectsTree").scrollTop = 0;
   });
 
   $("rescanBtn").addEventListener("click", async () => {
-    await loadProjects({ forceRescan: true, openInitial: false });
-    showToast("已重新扫描项目目录");
+    try {
+      await loadProjects({ forceRescan: true, openInitial: !state.currentModel });
+      showToast("已重新扫描项目目录");
+    } catch (error) {
+      showToast("扫描失败 · " + error.message);
+    }
   });
 
   $("lanInfoBtn").addEventListener("click", () => openLanDialog());
 
   // Slicer layer scrubber, focus filters, and plate thumbnail modal
+  $("featuresBtn").addEventListener("click", () => showFeatures($("sliceFeatureChips").hidden));
+  document.addEventListener("pointerdown", (event) => {
+    if (!$("sliceFeatureChips").hidden && !event.target.closest("#featuresBtn, #sliceFeatureChips")) showFeatures(false);
+  });
   $("sliceLayerSlider").addEventListener("input", (e) => {
     syncLayerReadout(Number(e.target.value));
   });
@@ -878,9 +1314,9 @@ async function bootstrap() {
       viewer.setSliceFocusMode(mode);
       const pl = (state.currentSliceInfo?.plates || []).find((p) => p.index === state.currentSlicePlateIdx);
       if (pl) {
-        if (mode === "support" && !pl.audit?.has_support) showToast("✅ 本盘未检测到任何支撑路径");
-        else if (mode === "brim" && !pl.audit?.has_brim) showToast("✅ 本盘未检测到任何 Brim 粘附片路径");
-        else if (mode === "overhang" && !pl.audit?.has_overhang) showToast("✅ 本盘未检测到悬垂/桥接路径");
+        if (mode === "support" && !pl.audit?.has_support) showToast("本盘未检测到任何支撑路径");
+        else if (mode === "brim" && !pl.audit?.has_brim) showToast("本盘未检测到任何 Brim 粘附片路径");
+        else if (mode === "overhang" && !pl.audit?.has_overhang) showToast("本盘未检测到悬垂/桥接路径");
         renderSliceFeatureChips(pl);
       }
     });
@@ -888,9 +1324,24 @@ async function bootstrap() {
 
   // Keyboard shortcuts (ignored when typing in input/textarea)
   window.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
     const tag = (document.activeElement?.tagName || "").toLowerCase();
-    const typing = tag === "input" || tag === "textarea";
+    const typing = tag === "input" || tag === "textarea" || tag === "select" || e.target.isContentEditable;
+    if (e.key === "Escape" && !$("sliceFeatureChips").hidden) {
+      showFeatures(false);
+      $("featuresBtn").focus();
+      return;
+    }
+    if (e.key === "Escape" && $("studioShell").classList.contains("drawer-open")) {
+      setDrawerOpen(false);
+      return;
+    }
+    if (e.key === "Escape" && e.target.closest(".note-editor")) {
+      e.target.form.querySelector("button[type=button]").click();
+      return;
+    }
     if (e.key === "Escape") {
+      if (state.ghostNote) hideSketchGhost();
       if (state.mode !== "orbit") setMode("orbit");
       if (state.draftPin) {
         state.draftPin = null;
@@ -902,34 +1353,43 @@ async function bootstrap() {
     }
     if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === "v") setMode("orbit");
+    if (k === "?") $("helpBtn").click();
+    else if (k === "v") setMode("orbit");
     else if (k === "p") setMode(state.mode === "pin" ? "orbit" : "pin");
+    else if (k === "s") setMode(state.mode === "sketch" ? "orbit" : "sketch");
     else if (k === "m") setMode(state.mode === "measure" ? "orbit" : "measure");
-    else if (k === "f") viewer.setCameraPreset("fit", true);
-    else if (k === "1") viewer.setCameraPreset("iso", true);
-    else if (k === "2") viewer.setCameraPreset("front", true);
-    else if (k === "3") viewer.setCameraPreset("right", true);
-    else if (k === "4") viewer.setCameraPreset("top", true);
-    else if (k === "5") viewer.setCameraPreset("back", true);
+    else if (["f", "1", "2", "3", "4", "5", "6"].includes(k)) {
+      if (state.mode === "sketch" && sketchPad?.hasStrokes()) {
+        showToast("已有笔迹，请先点「清空」或保存后再切换视角");
+        return;
+      }
+      if (state.ghostNote) hideSketchGhost();
+      const map = { f: "fit", 1: "iso", 2: "front", 3: "right", 4: "top", 5: "back", 6: "bottom" };
+      viewer.setCameraPreset(map[k], true);
+    }
     else if (k === "[") {
-      $("studioShell").classList.toggle("left-collapsed");
-      setTimeout(() => viewer.resize(), 40);
+      $(matchMedia("(max-width: 1279px)").matches ? "drawerToggleBtn" : "leftCollapseBtn").click();
     } else if (k === "]") {
-      $("studioShell").classList.toggle("right-collapsed");
-      setTimeout(() => viewer.resize(), 40);
+      $("rightCollapseBtn").click();
     } else if (k === "r") {
-      loadProjects({ forceRescan: true, openInitial: false }).then(() => showToast("已重新扫描目录"));
+      $("rescanBtn").click();
     }
   });
 
-  // Initial load
+  activateInspectorTab("notes");
+  setMode("orbit");
+  await initialize();
+}
+
+async function initialize() {
   try {
     state.info = await apiJson("/api/info");
     if (state.info.valid_tags) comments.setValidTags(state.info.valid_tags);
     await loadProjects({ forceRescan: false, openInitial: true });
+    if (!state.projects.length) $("stageEmpty").hidden = false;
   } catch (err) {
-    showToast(`初始化失败：${err.message}`);
+    showFailure("初始化失败 · " + err.message, initialize);
   }
 }
 
-bootstrap();
+bootstrap().catch((err) => showFailure("视口初始化失败 · " + err.message, () => location.reload()));

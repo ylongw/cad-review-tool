@@ -1,216 +1,254 @@
-/* Design tokens, light/dark color-scheme cascade, touch target sizing, and scrollbar styling */
+/* Design tokens: system-first light-dark() cascade, monochrome luxury surfaces, semantic accents */
 :root {
   color-scheme: light dark;
 
-  --bg-l: #f1f3f6;
-  --bg-d: #0c0e13;
-  --surface-l: #ffffff;
-  --surface-d: #141821;
-  --surface-2-l: #eef1f5;
-  --surface-2-d: #1c222e;
-  --surface-3-l: #e2e6ee;
-  --surface-3-d: #262e3d;
-  --border-l: rgba(15, 23, 42, 0.11);
-  --border-d: rgba(255, 255, 255, 0.09);
-  --border-strong-l: rgba(15, 23, 42, 0.2);
-  --border-strong-d: rgba(255, 255, 255, 0.19);
-  --text-l: #111827;
-  --text-d: #eef2f7;
-  --muted-l: #556070;
-  --muted-d: #909bad;
+  --bg: light-dark(#eceff4, #090b10);
+  --surface: light-dark(#ffffff, #12151d);
+  --raised: light-dark(rgb(15 23 42 / 5.5%), rgb(255 255 255 / 7%));
+  --raised-strong: light-dark(rgb(15 23 42 / 9.5%), rgb(255 255 255 / 12%));
+  --glass: light-dark(rgb(255 255 255 / 80%), rgb(19 23 32 / 80%));
+  --glass-solid: light-dark(rgb(255 255 255 / 92%), rgb(22 27 38 / 92%));
+  --border: light-dark(rgb(15 23 42 / 8.5%), rgb(255 255 255 / 8.5%));
+  --strong: light-dark(rgb(15 23 42 / 17%), rgb(255 255 255 / 18%));
+  --rim: light-dark(inset 0 1px 0 rgb(255 255 255 / 78%), inset 0 1px 0 rgb(255 255 255 / 7%));
 
-  --brand-l: #0066dc;
-  --brand-d: #3da0ff;
-  --brand-fg-l: #ffffff;
-  --brand-fg-d: #051324;
-  --pin-l: #0d99ff;
-  --pin-d: #38a5ff;
-  --pin-draft-l: #7c3aed;
-  --pin-draft-d: #a78bfa;
-  --measure-l: #d97706;
-  --measure-d: #fbbf24;
-  --danger-l: #d92d20;
-  --danger-d: #ff6b6b;
-  --ok-l: #16a34a;
-  --ok-d: #34d399;
+  --text: light-dark(#111318, #f0f3f8);
+  --muted: light-dark(#566275, #9aa4b8);
+  --soft: light-dark(#7d899d, #7e899e);
 
-  --scrollbar-thumb-l: #94a3b8;
-  --scrollbar-thumb-d: #4b5568;
-  --scrollbar-track-l: transparent;
-  --scrollbar-track-d: transparent;
+  /* Monochrome-first primary ink CTA (Figma UI3 / Linear / Sequoia) */
+  --cta-bg: light-dark(#14171f, #f0f3f8);
+  --cta-fg: light-dark(#ffffff, #0b0e14);
 
-  /* Light defaults + fallback for browsers without light-dark() */
-  --bg: var(--bg-l);
-  --surface: var(--surface-l);
-  --surface-2: var(--surface-2-l);
-  --surface-3: var(--surface-3-l);
-  --border: var(--border-l);
-  --border-strong: var(--border-strong-l);
-  --text: var(--text-l);
-  --muted: var(--muted-l);
-  --brand: var(--brand-l);
-  --brand-fg: var(--brand-fg-l);
-  --pin: var(--pin-l);
-  --pin-draft: var(--pin-draft-l);
-  --measure: var(--measure-l);
-  --danger: var(--danger-l);
-  --ok: var(--ok-l);
-  --scrollbar-thumb: var(--scrollbar-thumb-l);
-  --scrollbar-track: var(--scrollbar-track-l);
+  /* Semantic accents reserved strictly for state, focus & 3D semantics */
+  --brand: light-dark(#2563eb, #60a5fa);
+  --focus: light-dark(rgb(37 99 235 / 9%), rgb(96 165 250 / 15%));
+  --pin: light-dark(#dc4536, #f87171);
+  --sketch: light-dark(#7c5cff, #a78bfa);
+  --measure: light-dark(#c97610, #fbbf24);
+  --ok: light-dark(#0f8f66, #34d399);
 
-  --topbar-h: 48px;
-  --target-size: 28px;
-  --radius-sm: 7px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  --shadow-sm: light-dark(
+    0 1px 2px rgb(15 23 42 / 5%),
+    0 1px 3px rgb(0 0 0 / 30%)
+  );
+  --shadow: light-dark(
+    0 1px 2px rgb(15 23 42 / 4%),
+    0 12px 32px -8px rgb(15 23 42 / 13%)
+  );
+  --shadow-lg: light-dark(
+    0 24px 64px -16px rgb(15 23 42 / 24%),
+    0 24px 64px -16px rgb(0 0 0 / 60%)
+  );
+  --studio: radial-gradient(ellipse 80% 65% at 50% 42%,
+    light-dark(#f9fafc, #171d28),
+    light-dark(#eceff4, #0d1017) 64%,
+    light-dark(#e3e7ef, #080a0f));
+
+  --target: 30px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --small: .75rem;
+  --body: .8125rem;
+  --main: .875rem;
   accent-color: var(--brand);
 }
 
-/* Map <meta name="color-scheme"> override back to :root per dark-mode-toggle guidance */
+/* Reflect explicit <meta name="color-scheme"> override back onto :root per dark-mode-toggle guide */
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
+  --shadow: 0 2px 6px rgb(0 0 0 / 32%), 0 14px 36px -8px rgb(0 0 0 / 55%);
 }
 :root:has(> head > meta[name="color-scheme"][content="light"]) {
   color-scheme: light;
 }
-
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: var(--bg-d);
-    --surface: var(--surface-d);
-    --surface-2: var(--surface-2-d);
-    --surface-3: var(--surface-3-d);
-    --border: var(--border-d);
-    --border-strong: var(--border-strong-d);
-    --text: var(--text-d);
-    --muted: var(--muted-d);
-    --brand: var(--brand-d);
-    --brand-fg: var(--brand-fg-d);
-    --pin: var(--pin-d);
-    --pin-draft: var(--pin-draft-d);
-    --measure: var(--measure-d);
-    --danger: var(--danger-d);
-    --ok: var(--ok-d);
-    --scrollbar-thumb: var(--scrollbar-thumb-d);
-    --scrollbar-track: var(--scrollbar-track-d);
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    --shadow: 0 2px 6px rgb(0 0 0 / 32%), 0 14px 36px -8px rgb(0 0 0 / 55%);
   }
 }
 
-@supports (color: light-dark(white, black)) {
-  :root {
-    --bg: light-dark(var(--bg-l), var(--bg-d));
-    --surface: light-dark(var(--surface-l), var(--surface-d));
-    --surface-2: light-dark(var(--surface-2-l), var(--surface-2-d));
-    --surface-3: light-dark(var(--surface-3-l), var(--surface-3-d));
-    --border: light-dark(var(--border-l), var(--border-d));
-    --border-strong: light-dark(var(--border-strong-l), var(--border-strong-d));
-    --text: light-dark(var(--text-l), var(--text-d));
-    --muted: light-dark(var(--muted-l), var(--muted-d));
-    --brand: light-dark(var(--brand-l), var(--brand-d));
-    --brand-fg: light-dark(var(--brand-fg-l), var(--brand-fg-d));
-    --pin: light-dark(var(--pin-l), var(--pin-d));
-    --pin-draft: light-dark(var(--pin-draft-l), var(--pin-draft-d));
-    --measure: light-dark(var(--measure-l), var(--measure-d));
-    --danger: light-dark(var(--danger-l), var(--danger-d));
-    --ok: light-dark(var(--ok-l), var(--ok-d));
-    --scrollbar-thumb: light-dark(var(--scrollbar-thumb-l), var(--scrollbar-thumb-d));
-    --scrollbar-track: light-dark(var(--scrollbar-track-l), var(--scrollbar-track-d));
-  }
+@media (any-pointer: coarse) {
+  :root { --target: 44px; }
 }
 
-/* WCAG 2.5.5 touch targets >= 44px on coarse pointers (iPad mini / iPhone) */
-@media (pointer: coarse) {
-  :root {
-    --target-size: 44px;
-  }
-}
-
-[hidden] {
-  display: none !important;
-}
-
-*, *::before, *::after {
-  box-sizing: border-box;
-}
-
-html, body {
-  margin: 0;
-  padding: 0;
-  font-family: var(--font-sans);
+[hidden] { display: none !important; }
+*, *::before, *::after { box-sizing: border-box; }
+body, h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
+body {
   background: var(--bg);
   color: var(--text);
-  overflow-wrap: break-word;
-  -webkit-font-smoothing: antialiased;
-}
-
-h1, h2, h3 {
-  margin: 0;
-  text-wrap: balance;
-}
-
-p {
-  margin: 0;
-  text-wrap: pretty;
-}
-
-:where(a, code) {
+  font: var(--body)/1.5 var(--sans);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+ul, ol { list-style: none; padding: 0; }
+h1 { font-size: .9375rem; font-weight: 600; letter-spacing: -.015em; }
+h2 { font-size: var(--body); font-weight: 600; letter-spacing: -.01em; }
+
+:is(a, button, summary, input, textarea, select):focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -1px;
 }
 
-:where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid CanvasText;
-  outline-offset: 2px;
+button, a.btn, summary, select, input, textarea {
+  min-block-size: var(--target);
+  min-inline-size: var(--target);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
 }
 
-:where(button, a.btn, input:not([type="checkbox"]), select, textarea) {
-  min-block-size: var(--target-size);
-  min-inline-size: var(--target-size);
+button, a.btn, summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 9px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-weight: 500;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease, border-color 120ms ease;
+}
+button:disabled, [aria-disabled="true"] { opacity: .4; cursor: default; }
+button:active:not(:disabled) { transform: scale(.98); }
+
+button.primary, a.btn.primary {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  font-weight: 550;
+}
+button[aria-pressed="true"], .chip-btn.active {
+  background: var(--raised-strong);
+  color: var(--text);
+}
+button:has(> .icon:only-child), .icon-btn { padding-inline: 6px; }
+button, a.btn, select { white-space: nowrap; }
+
+input, select, textarea {
+  background: var(--raised);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 5px 9px;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+input:focus, textarea:focus {
+  background: var(--surface);
+  border-color: var(--strong);
+}
+input::placeholder, textarea::placeholder { color: var(--soft); }
+select { cursor: pointer; }
+input[type="range"] { margin: 0; padding: 0; background: transparent; cursor: pointer; }
+textarea { width: 100%; resize: vertical; font-size: var(--main); line-height: 1.5; }
+code, kbd { font-family: var(--mono); }
+
+/* Progressive branded select styling (modern-web-guidance: branded-select-styling) */
+@supports (appearance: base-select) {
+  select, select::picker(select) {
+    appearance: base-select;
+  }
+  select {
+    align-items: center;
+    gap: 4px;
+    padding-inline: 8px 6px;
+  }
+  select::picker-icon {
+    color: var(--soft);
+    font-size: .65em;
+  }
+  select::picker(select) {
+    background: var(--glass-solid);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 4px;
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    margin-block: 4px;
+  }
+  select option {
+    padding: 5px 10px;
+    border-radius: 6px;
+    color: var(--text);
+    cursor: pointer;
+  }
+  select option:hover {
+    background: var(--raised);
+  }
+  select option::checkmark {
+    color: var(--brand);
+  }
 }
 
-/* Standard scrollbars with safe legacy WebKit fallback inside @supports not */
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  pointer-events: none;
+}
+.icon path { vector-effect: non-scaling-stroke; }
+
+.muted, .count { color: var(--muted); }
+.count { font-size: var(--small); font-weight: 500; opacity: .78; }
+
 .scroller {
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   scrollbar-width: thin;
+  scrollbar-color: var(--strong) transparent;
+  overscroll-behavior: contain;
 }
 
-@supports not (scrollbar-color: auto) {
-  .scroller {
-    scrollbar-width: auto;
-  }
-  .scroller::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  .scroller::-webkit-scrollbar-thumb {
-    background: var(--scrollbar-thumb);
-    border-radius: 999px;
-  }
-  .scroller::-webkit-scrollbar-track {
-    background: var(--scrollbar-track);
-  }
+.glass, .glass-panel {
+  background: var(--glass);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow), var(--rim);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
 }
+.glass { border-radius: var(--radius-md); }
+.glass-panel { border-radius: var(--radius-lg); }
 
-.visually-hidden:where(:not(:focus-within, :active)) {
-  position: absolute !important;
-  clip-path: inset(50%) !important;
-  overflow: hidden !important;
-  width: 1px !important;
-  height: 1px !important;
-  margin: -1px !important;
-  padding: 0 !important;
-  border: 0 !important;
-  white-space: nowrap !important;
-}
-
-/* Pure-CSS theme toggle icon switching */
+/* Pure-CSS theme icon visibility mapped directly to <meta name="color-scheme"> */
 .theme-icon-light { display: none; }
 .theme-icon-dark { display: inline-flex; }
-
 @media (prefers-color-scheme: dark) {
   :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-icon-light { display: inline-flex; }
   :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-icon-dark { display: none; }
 }
 :root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-icon-light { display: inline-flex; }
 :root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-icon-dark { display: none; }
+
+@media (hover: hover) {
+  :where(button, summary, a.btn):hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--raised);
+    color: var(--text);
+  }
+  button.primary:hover:not(:disabled), a.btn.primary:hover {
+    background: var(--cta-bg);
+    color: var(--cta-fg);
+    opacity: .88;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (forced-colors: active) {
+  [aria-pressed=true], [aria-selected=true], [aria-current=true] { outline: 2px solid Highlight; }
+}

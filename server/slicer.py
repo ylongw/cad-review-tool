@@ -21,7 +21,7 @@ import threading
 import xml.etree.ElementTree as ET
 import zipfile
 
-PARSER_VERSION = 2
+PARSER_VERSION = 3
 MAX_PREVIEW_SEGMENTS = 280_000
 
 # Canonical feature categories (indices match frontend color/filter palette)
@@ -199,15 +199,19 @@ def _detect_floating_issues(
         layers_z.append(lz)
 
     issues: list[dict] = []
+    obj_start_i = 0
     for i in range(1, len(layers_model)):
+        if layers_z[i] <= 0.36 or (layers_z[i - 1] > 0.0 and layers_z[i] < layers_z[i - 1] - 0.05):
+            obj_start_i = i
+            continue
         mod = layers_model[i]
         if not mod:
             continue
         prev_base = set(layers_all[i - 1])
-        # Account for 1-2 layer top Z-gap air space above Support interface
-        if i >= 2:
+        # Account for 1-2 layer top Z-gap air space above Support interface (within same object)
+        if i - obj_start_i >= 2:
             prev_base |= layers_all[i - 2] - layers_model[i - 2]
-        if i >= 3:
+        if i - obj_start_i >= 3:
             prev_base |= layers_all[i - 3] - layers_model[i - 3]
 
         dilated: set[tuple[int, int]] = set()

@@ -9,7 +9,7 @@ import threading
 import time
 
 from .converter import IMAGE_EXTS, MODEL_EXTS, is_sliced_3mf
-from .notes import CadNoteStore
+from .notes import SKETCH_DIR_NAME, CadNoteStore
 
 BLOCKED_DIR_NAMES = {
     ".git",
@@ -120,7 +120,7 @@ class ProjectScanner:
     def _scan_project(self, section: str, proj_dir: Path) -> dict | None:
         models: list[dict] = []
         previews: list[dict] = []
-        note_counts_cache: dict[Path, dict[str, int]] = {}
+        note_counts_cache: dict[Path, dict[str, tuple[int, int]]] = {}
         latest_mtime = 0.0
         total_notes = 0
 
@@ -136,6 +136,7 @@ class ProjectScanner:
                 d for d in dirnames
                 if not d.startswith(".")
                 and d not in BLOCKED_DIR_NAMES
+                and d != SKETCH_DIR_NAME
                 and (section == "Downloads" or d != "references")
             )
 
@@ -154,8 +155,8 @@ class ProjectScanner:
                     except OSError:
                         continue
                     if cur not in note_counts_cache:
-                        note_counts_cache[cur] = self.note_store.count_in_dir(cur)
-                    nc = note_counts_cache[cur].get(fn, 0)
+                        note_counts_cache[cur] = self.note_store.counts_in_dir(cur)
+                    nc, unresolved = note_counts_cache[cur].get(fn, (0, 0))
                     total_notes += nc
                     if st.st_mtime > latest_mtime:
                         latest_mtime = st.st_mtime
@@ -171,6 +172,7 @@ class ProjectScanner:
                             "size_label": _format_size(st.st_size),
                             "mtime": int(st.st_mtime),
                             "note_count": nc,
+                            "open_note_count": unresolved,
                             "priority": FORMAT_PRIORITY.get(fmt, 9),
                         }
                     )
@@ -204,6 +206,7 @@ class ProjectScanner:
             "model_count": len(models),
             "slice_count": slice_count,
             "note_count": total_notes,
+            "open_note_count": sum(m["open_note_count"] for m in models),
             "latest_mtime": int(latest_mtime),
             "models": models,
             "previews": previews,

@@ -7,12 +7,12 @@
   <script>
     try {
       const saved = localStorage.getItem("cad-review-color-scheme");
-      if (saved === "light" || saved === "dark") {
-        document.querySelector('meta[name="color-scheme"]').content = saved;
-      }
+      document.querySelector('meta[name="color-scheme"]').content =
+        saved === "light" || saved === "dark" ? saved : "light dark";
     } catch (_) {}
   </script>
-  <title>3D CAD 局域网审阅台 · cad-review-tool</title>
+  <link rel="icon" href="data:,">
+  <title>CAD 审阅台</title>
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/layout.css">
   <link rel="stylesheet" href="/static/css/viewport.css">
@@ -29,249 +29,341 @@
 <body>
   <header class="topbar">
     <div class="topbar-left">
-      <button id="drawerToggleBtn" class="icon-btn mobile-only" type="button" aria-label="展开或收起项目列表">
-        <span aria-hidden="true">☰</span>
-      </button>
-      <button id="leftCollapseBtn" class="icon-btn desktop-only" type="button" title="折叠/展开左侧目录 ([)" aria-label="折叠或展开左侧项目列表">
-        <span aria-hidden="true">◧</span>
-      </button>
-      <a class="brand" href="/">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <h1>3D CAD 审阅台</h1>
-      </a>
-    </div>
-
-    <div class="topbar-center">
-      <div class="mode-switcher" role="group" aria-label="3D 交互模式">
-        <button id="modeOrbitBtn" class="mode-btn active" type="button" data-mode="orbit" title="自由旋转浏览 (V)">
-          <span aria-hidden="true">🔄</span><span>浏览</span>
-        </button>
-        <button id="modePinBtn" class="mode-btn" type="button" data-mode="pin" title="点选 3D 表面打点标注 (P)">
-          <span aria-hidden="true">📍</span><span>3D 标记</span>
-        </button>
-        <button id="modeMeasureBtn" class="mode-btn" type="button" data-mode="measure" title="两点精确测距 (M)">
-          <span aria-hidden="true">📏</span><span>测距</span>
-        </button>
+      <div class="float-capsule">
+        <button id="drawerToggleBtn" class="mobile-only" data-icon="left" aria-label="项目列表" title="项目列表 ([)"></button>
+        <button id="leftCollapseBtn" class="desktop-only" data-icon="left" aria-label="切换项目列表" title="项目列表 ([)"></button>
+        <a class="brand" href="/" aria-label="CAD 审阅台">
+          <svg aria-hidden="true" viewBox="0 0 32 32" width="22" height="22">
+            <path fill="currentColor" d="M16 1 30 9 16 17 2 9Z"/>
+            <path fill="currentColor" opacity=".72" d="M2 12l12.5 7v12L2 24Z"/>
+            <path fill="currentColor" opacity=".42" d="M30 12l-12.5 7v12L30 24Z"/>
+            <path fill="var(--surface)" d="m10 9 6-3.5L22 9l-6 3.5Z"/>
+          </svg>
+          <h1>CAD</h1>
+        </a>
       </div>
     </div>
 
+    <div class="mode-switcher glass" role="group" aria-label="3D 交互模式">
+      <button id="modeOrbitBtn" class="mode-btn" data-mode="orbit" data-icon="orbit" title="浏览 (V)" aria-pressed="true">浏览</button>
+      <button id="modePinBtn" class="mode-btn" data-mode="pin" data-icon="pin" title="标点 (P)" aria-pressed="false">标点</button>
+      <button id="modeSketchBtn" class="mode-btn" data-mode="sketch" data-icon="pen" title="笔绘 (S)" aria-pressed="false">笔绘</button>
+      <button id="modeMeasureBtn" class="mode-btn" data-mode="measure" data-icon="ruler" title="测距 (M)" aria-pressed="false">测距</button>
+    </div>
+
     <div class="topbar-right">
-      <button id="lanInfoBtn" class="btn compact" type="button" title="局域网访问地址（iPad / 手机）">
-        <span aria-hidden="true">📡</span><span class="desktop-only">局域网</span>
-      </button>
-      <button id="rescanBtn" class="icon-btn" type="button" title="重新扫描项目目录 (R)" aria-label="重新扫描项目目录">
-        <span aria-hidden="true">↻</span>
-      </button>
-      <button id="themeToggleBtn" class="icon-btn" type="button" aria-label="切换深色或浅色主题" title="切换浅色/深色主题">
-        <span class="theme-icon-light" aria-hidden="true">☀️</span>
-        <span class="theme-icon-dark" aria-hidden="true">🌙</span>
-      </button>
-      <button id="rightCollapseBtn" class="icon-btn" type="button" title="折叠/展开右侧批注栏 (])" aria-label="折叠或展开右侧批注面板">
-        <span aria-hidden="true">◨</span>
-        <span id="topbarNotesBadge" class="pill-badge accent">0</span>
-      </button>
+      <div class="float-capsule">
+        <button id="rescanBtn" data-icon="refresh" aria-label="重新扫描" title="重新扫描 (R)"></button>
+        <button id="lanInfoBtn" data-icon="wifi" aria-label="局域网地址" title="局域网访问"></button>
+        <button id="helpBtn" data-icon="help" aria-label="快捷键" title="快捷键 (?)"></button>
+        <button id="themeToggleBtn" aria-label="切换主题" title="切换深浅色主题">
+          <span class="theme-icon-light" data-icon="sun"></span><span class="theme-icon-dark" data-icon="moon"></span>
+        </button>
+        <button id="rightCollapseBtn" data-icon="right" title="检查器 (])" aria-label="切换检查器">
+          <span id="topbarNotesBadge" class="badge-dot" hidden></span>
+        </button>
+      </div>
     </div>
   </header>
 
   <div id="studioShell" class="studio-shell">
     <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
 
-    <!-- Left Rail: Projects & 3D Models -->
-    <aside class="left-rail" aria-label="项目与模型列表">
+    <aside class="left-rail glass-panel" aria-label="项目与模型列表">
       <div class="rail-header">
-        <h2>项目与模型</h2>
-        <span id="projectCountBadge" class="pill-badge">0</span>
+        <button id="railBackBtn" data-icon="back" aria-label="返回" title="返回项目列表" hidden></button>
+        <h2 id="railTitle">项目</h2>
+        <span id="projectCountBadge" class="count">0</span>
+        <select id="sectionFilter" aria-label="项目分组"></select>
+        <button id="folderViewBtn" title="目录视图" aria-label="切换目录视图" hidden></button>
       </div>
-      <div class="rail-search">
-        <input id="searchInput" type="search" placeholder="搜索项目、模型或 .gcode.3mf 切片…" aria-label="搜索项目、模型或切片">
-        <div id="sectionChips" class="section-chips" role="group" aria-label="目录分组筛选"></div>
-        <div id="kindChips" class="section-chips" role="group" aria-label="文件类型筛选"></div>
-      </div>
+      <search class="rail-search">
+        <label class="search-box" data-icon="search">
+          <input id="searchInput" type="search" placeholder="搜索…" aria-label="搜索项目或文件">
+        </label>
+        <select id="kindFilter" aria-label="文件类型">
+          <option value="ALL">全部</option><option value="model">模型</option><option value="slice">切片</option>
+        </select>
+      </search>
       <div id="projectsTree" class="rail-scroll scroller"></div>
     </aside>
 
-    <!-- Center Stage: Interactive 3D CAD Viewport -->
     <main class="workspace-main">
-      <div class="stage-bar">
-        <div class="stage-title-group">
-          <span id="stageProjectCrumb" class="crumb">选择模型</span>
-          <span class="crumb-sep" aria-hidden="true">/</span>
-          <span id="stageModelTitle" class="stage-title">未加载</span>
-        </div>
-        <div class="stage-right-group">
-          <span id="stageBoundsBadge" class="pill-badge" hidden>—</span>
-          <a id="downloadModelBtn" class="btn compact" href="#" hidden>
-            <span aria-hidden="true">⬇</span><span>下载原文件</span>
-          </a>
-        </div>
-      </div>
-
-      <!-- Slicer Multi-Plate & Red-Line Audit Bar (visible only for .gcode.3mf) -->
-      <div id="sliceAuditBar" class="slice-audit-bar" hidden>
-        <div id="slicePlateTabs" class="slice-plate-tabs" role="group" aria-label="切片盘号切换"></div>
-        <div id="sliceAuditBadges" class="slice-audit-badges"></div>
-        <button id="slicePlateImgBtn" class="btn compact" type="button" hidden>
-          <span aria-hidden="true">🖼</span><span>摆盘渲染图</span>
-        </button>
-      </div>
-
       <section id="viewportStage" class="viewport-stage mode-orbit" aria-label="3D 模型审阅画布">
         <div id="viewportCanvasHost" class="viewport-canvas-host"></div>
         <div id="pinOverlayLayer" class="pin-overlay-layer"></div>
-        <div id="stageModeHint" class="stage-mode-hint" hidden></div>
-        <div id="coordHud" class="coord-hud" hidden>
-          <span id="coordHudXYZ">X 0.0 · Y 0.0 · Z 0.0 mm</span>
-          <span id="coordHudPart" class="coord-part"></span>
+        <div id="sketchGhostOverlay" class="sketch-ghost-overlay" hidden>
+          <img id="sketchGhostImg" alt="笔绘叠加">
         </div>
-        <div id="stageLoading" class="stage-overlay-msg" hidden>
+        <canvas id="sketchCanvas" class="sketch-canvas-layer" hidden aria-label="笔绘草图画布"></canvas>
+
+        <!-- Spatial Floating Overlays inside the unobstructed center corridor -->
+        <div class="stage-overlay-frame">
+          <div class="stage-head-row">
+            <div class="stage-bar glass">
+              <div class="stage-title-group">
+                <span id="stageProjectCrumb" class="crumb" hidden></span>
+                <h2 id="stageModelTitle">未加载</h2>
+              </div>
+              <span id="stageBoundsBadge" hidden></span>
+              <button id="gateBtn" hidden></button>
+              <a id="downloadModelBtn" class="btn" data-icon="download" aria-label="下载原文件" title="下载原文件" href="#" hidden></a>
+            </div>
+          </div>
+
+          <!-- Slicer Multi-Plate & Audit Bar (.gcode.3mf only) -->
+          <div id="sliceAuditBar" class="slice-audit-bar glass scroller" hidden>
+            <div id="slicePlateTabs" class="slice-plate-tabs" role="group" aria-label="切片盘号"></div>
+            <div id="sliceAuditBadges" class="slice-audit-badges"></div>
+            <button id="slicePlateImgBtn" data-icon="picture" title="摆盘预览图" hidden>摆盘</button>
+          </div>
+
+          <div class="viewport-top">
+            <div class="section-tools glass" id="sectionTools" hidden>
+              <div class="section-header">
+                <button id="sectionToggle" data-icon="section" aria-label="剖切" title="三轴剖切" aria-expanded="true" aria-controls="sectionSliders"></button>
+                <div id="sectionAxes" role="group" aria-label="按轴剖切">
+                  <button data-axis="X" aria-pressed="false">X</button>
+                  <button data-axis="Y" aria-pressed="false">Y</button>
+                  <button data-axis="Z" aria-pressed="false">Z</button>
+                </div>
+                <button id="sectionReset" data-icon="refresh" aria-label="重置剖切" title="重置剖切" hidden></button>
+              </div>
+              <div id="sectionSliders"></div>
+            </div>
+
+            <div class="display-tools glass" role="group" aria-label="显示模式">
+              <button id="edgesToggleBtn" data-icon="edges" aria-label="轮廓线" title="轮廓线" aria-pressed="true"></button>
+              <button id="xrayToggleBtn" data-icon="xray" aria-label="透视" title="X-Ray 透视" aria-pressed="false"></button>
+              <button id="wireToggleBtn" data-icon="wire" aria-label="线框" title="线框" aria-pressed="false"></button>
+              <button id="gridToggleBtn" data-icon="grid" aria-label="网格" title="网格与坐标轴" aria-pressed="true"></button>
+              <button id="pinsVisibleBtn" data-icon="pin" aria-label="图钉" title="图钉显隐" aria-pressed="true"></button>
+            </div>
+          </div>
+
+          <div class="viewport-bottom">
+            <div class="readouts">
+              <div id="axisHud" aria-hidden="true">
+                <canvas id="axisCompass" width="160" height="160"></canvas>
+                <span id="gridStep"></span>
+              </div>
+              <div class="hud-stack">
+                <div id="coordHud" class="glass" hidden>
+                  <span id="coordHudXYZ"></span>
+                  <span id="coordHudPart"></span>
+                </div>
+                <div id="stageModeHint" class="glass" hidden></div>
+                <div id="sketchGhostBar" class="glass" hidden>
+                  <span id="sketchGhostLabel"></span>
+                  <button id="sketchGhostLightboxBtn">大图</button>
+                  <button id="sketchGhostHideBtn">隐藏</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Slicer Layer Scrubber (.gcode.3mf only) -->
+            <div id="sliceControlsBar" class="slice-controls-bar glass" hidden>
+              <div class="slice-layer-row">
+                <button id="sliceLayerPrevBtn" class="btn compact" type="button" data-icon="minus" aria-label="上一层" title="上一层"></button>
+                <input id="sliceLayerSlider" class="slice-layer-slider" type="range" min="1" max="1" value="1" aria-label="层数">
+                <button id="sliceLayerNextBtn" class="btn compact" type="button" data-icon="plus" aria-label="下一层" title="下一层"></button>
+                <span id="sliceLayerReadout" class="slice-layer-readout">1 / 1 · 0.00 mm</span>
+              </div>
+              <div class="slice-feature-row">
+                <div class="slice-quick-focus" role="group" aria-label="切片聚焦">
+                  <button class="chip-btn active" type="button" data-slice-focus="all">全部</button>
+                  <button class="chip-btn" type="button" data-slice-focus="support">支撑</button>
+                  <button class="chip-btn" type="button" data-slice-focus="brim">Brim</button>
+                  <button class="chip-btn" type="button" data-slice-focus="overhang">悬垂</button>
+                </div>
+                <button id="featuresBtn" data-icon="layers" title="刀路类型" aria-label="刀路类型" aria-expanded="false" aria-controls="sliceFeatureChips"></button>
+                <div id="sliceFeatureChips" hidden class="slice-feature-chips" role="group" aria-label="刀路显隐"></div>
+              </div>
+            </div>
+
+            <div id="cameraToolbar" class="viewport-toolbar glass" role="group" aria-label="视角与投影">
+              <button id="projectionBtn" data-icon="perspective" title="透视 / 正交" aria-pressed="false">透视</button>
+              <span class="divider"></span>
+              <select id="viewSelect" aria-label="视角">
+                <option value="">视角</option>
+                <option value="iso">等轴</option><option value="front">前</option>
+                <option value="right">右</option><option value="top">顶</option>
+                <option value="back">后</option><option value="bottom">底</option>
+              </select>
+              <button data-cam="iso" title="等轴 (1)">等轴</button>
+              <button data-cam="front" title="前 (2)">前</button>
+              <button data-cam="right" title="右 (3)">右</button>
+              <button data-cam="top" title="顶 (4)">顶</button>
+              <button data-cam="back" title="后 (5)">后</button>
+              <button data-cam="bottom" title="底 (6)">底</button>
+              <span class="divider"></span>
+              <button data-cam="fit" aria-label="居中适配" title="居中 (F)" data-icon="fit"></button>
+            </div>
+
+            <div id="sketchDock" class="sketch-dock glass scroller" role="toolbar" focusgroup="toolbar wrap" aria-label="笔绘工具" aria-controls="sketchCanvas" hidden>
+              <button data-sketch-tool="pen" data-icon="pen" aria-label="画笔" title="画笔" aria-pressed="true"></button>
+              <button data-sketch-tool="arrow" data-icon="arrow" aria-label="箭头" title="箭头" aria-pressed="false"></button>
+              <button data-sketch-tool="circle" data-icon="circle" aria-label="圆形" title="圆 / 洞" aria-pressed="false"></button>
+              <button data-sketch-tool="rect" data-icon="rect" aria-label="矩形" title="框 / 槽" aria-pressed="false"></button>
+              <button id="sketchViewBtn" data-icon="perspective" aria-label="视角" title="调整视角" aria-expanded="false" aria-controls="cameraToolbar"></button>
+              <span class="divider"></span>
+              <button class="sketch-swatch-btn" data-sketch-color="#ff2d55" aria-pressed="true" aria-label="红" title="红"><span style="--ink:#ff2d55"></span></button>
+              <button class="sketch-swatch-btn" data-sketch-color="#00e5ff" aria-pressed="false" aria-label="青" title="青"><span style="--ink:#00e5ff"></span></button>
+              <button class="sketch-swatch-btn" data-sketch-color="#facc15" aria-pressed="false" aria-label="黄" title="黄"><span style="--ink:#facc15"></span></button>
+              <button class="sketch-swatch-btn" data-sketch-color="#ffffff" aria-pressed="false" aria-label="白" title="白"><span style="--ink:#ffffff"></span></button>
+              <span class="divider"></span>
+              <button id="sketchFingerToggleBtn" data-icon="hand" aria-pressed="false" title="手指绘制开关" aria-label="手绘"></button>
+              <button id="sketchUndoBtn" data-icon="undo" aria-label="撤销" title="撤销"></button>
+              <button id="sketchClearBtn" data-icon="trash" aria-label="清空" title="清空"></button>
+              <button id="sketchQuickSaveBtn" class="primary" data-icon="check" title="保存草图" aria-label="保存"><span class="tool-label">保存</span></button>
+              <button id="sketchExitBtn" data-icon="close" aria-label="退出" title="退出 (Esc)"></button>
+            </div>
+          </div>
+        </div>
+
+        <div id="stageLoading" role="status" class="stage-overlay-msg" hidden>
           <div class="spinner" aria-hidden="true"></div>
-          <p id="stageLoadingText">正在解析并加载 3D 模型…</p>
+          <p id="stageLoadingText">正在加载…</p>
         </div>
-        <div id="stageEmpty" class="stage-overlay-msg">
-          <p>从左侧选择一个 <strong>STEP / GLB / STL / 切片 (.gcode.3mf)</strong> 文件开始审阅</p>
-          <p style="font-size:0.8rem;color:var(--muted);">支持 iPad / 手机触控旋转缩放 · 3D 表面打点记录坐标 · 切片查支撑/Brim/分层刀路</p>
+        <div id="stageEmpty" class="stage-overlay-msg" hidden>
+          <span data-icon="cube"></span>
+          <p id="stageMessage">选择模型</p>
+          <button id="retryBtn" class="btn primary" data-icon="refresh" hidden>重试</button>
         </div>
       </section>
-
-      <!-- Slicer Layer Scrubber & Feature Filter Dock (visible only for .gcode.3mf) -->
-      <div id="sliceControlsBar" class="slice-controls-bar" hidden>
-        <div class="slice-layer-row">
-          <span class="slice-layer-label">层高剖切</span>
-          <button id="sliceLayerPrevBtn" class="btn compact" type="button" aria-label="上一层">−</button>
-          <input id="sliceLayerSlider" class="slice-layer-slider" type="range" min="1" max="1" value="1" aria-label="当前显示最大层数">
-          <button id="sliceLayerNextBtn" class="btn compact" type="button" aria-label="下一层">+</button>
-          <span id="sliceLayerReadout" class="slice-layer-readout">第 1 / 1 层 · Z 0.00 mm</span>
-        </div>
-        <div class="slice-feature-row">
-          <div class="slice-quick-focus" role="group" aria-label="切片问题快速排查">
-            <button class="chip-btn active" type="button" data-slice-focus="all">全部刀路</button>
-            <button class="chip-btn" type="button" data-slice-focus="support">只看支撑</button>
-            <button class="chip-btn" type="button" data-slice-focus="brim">只看 Brim</button>
-            <button class="chip-btn" type="button" data-slice-focus="overhang">只看悬垂/桥接</button>
-          </div>
-          <div id="sliceFeatureChips" class="slice-feature-chips" role="group" aria-label="刀路类型显隐开关"></div>
-        </div>
-      </div>
-
-      <!-- Bottom Camera & Shading Bar -->
-      <div class="viewport-toolbar" role="toolbar" aria-label="3D 视角与显示工具栏">
-        <div class="toolbar-group">
-          <button class="btn compact" type="button" data-cam="iso" title="等轴测视图 (1)">等轴</button>
-          <button class="btn compact" type="button" data-cam="front" title="前视图 (2)">前</button>
-          <button class="btn compact" type="button" data-cam="right" title="右视图 (3)">右</button>
-          <button class="btn compact" type="button" data-cam="top" title="顶视图 (4)">顶</button>
-          <button class="btn compact" type="button" data-cam="back" title="后视图 (5)">后</button>
-          <button class="btn compact" type="button" data-cam="fit" title="重置缩放居中 (F)">居中</button>
-        </div>
-        <div class="toolbar-group">
-          <button id="edgesToggleBtn" class="btn compact active-toggle" type="button" title="显示轮廓线">轮廓线</button>
-          <button id="xrayToggleBtn" class="btn compact" type="button" title="半透明 X 光透视内部结构">透视</button>
-          <button id="wireToggleBtn" class="btn compact" type="button" title="线框模式">线框</button>
-          <button id="gridToggleBtn" class="btn compact active-toggle" type="button" title="显示毫米网格与坐标轴">网格</button>
-          <button id="pinsVisibleBtn" class="btn compact active-toggle" type="button" title="显示/隐藏 3D 图钉">图钉</button>
-        </div>
-      </div>
     </main>
 
-    <!-- Right Rail: 3D Pin Annotations / Parts Tree / Previews -->
-    <aside class="right-rail" aria-label="批注与零件检查器">
-      <div class="insp-tabs" role="tablist" aria-label="右侧面板切换">
-        <button class="insp-tab active" type="button" role="tab" aria-selected="true" data-insp="notes">
-          <span>3D 批注</span>
-          <span id="notesBadge" class="pill-badge accent">0</span>
-        </button>
-        <button class="insp-tab" type="button" role="tab" aria-selected="false" data-insp="parts">
-          <span>零件树</span>
-          <span id="partsBadge" class="pill-badge">0</span>
-        </button>
-        <button class="insp-tab" type="button" role="tab" aria-selected="false" data-insp="previews">
-          <span>预览图</span>
-          <span id="previewsBadge" class="pill-badge">0</span>
-        </button>
+    <aside class="right-rail glass-panel" aria-label="检查器">
+      <div class="insp-tabs" role="tablist" aria-label="检查器">
+        <button id="tab-notes" class="insp-tab" role="tab" aria-selected="true" aria-controls="inspPanel-notes" data-insp="notes">批注<span id="notesBadge" class="count">0</span></button>
+        <button id="tab-parts" class="insp-tab" role="tab" aria-selected="false" aria-controls="inspPanel-parts" data-insp="parts">零件<span id="partsBadge" class="count">0</span></button>
+        <button id="tab-previews" class="insp-tab" role="tab" aria-selected="false" aria-controls="inspPanel-previews" data-insp="previews">预览<span id="previewsBadge" class="count">0</span></button>
       </div>
 
-      <!-- Tab 1: 3D Annotations -->
-      <div id="inspPanel-notes" class="insp-panel">
-        <form id="noteForm" class="composer-box">
-          <div id="draftPinBanner" class="draft-pin-banner" hidden>
-            <div class="draft-pin-info">
-              <span id="draftPinCoords" class="draft-pin-coords">@ (0.0, 0.0, 0.0) mm</span>
-              <span id="draftPinPart" style="color:var(--muted);"></span>
-            </div>
-            <button id="clearDraftPinBtn" class="text-action-btn" type="button" title="清除当前选点">清除</button>
-          </div>
-
-          <div id="tagSelector" class="tag-row" role="group" aria-label="批注分类标签"></div>
-
-          <textarea id="noteInput" class="note-textarea" rows="3" placeholder="先点顶部「📍 3D 标记」在模型上轻点选点，再输入修改意见（Cmd/Ctrl+Enter 保存）…"></textarea>
-
-          <div class="composer-actions">
-            <button id="quickPickPinBtn" class="btn compact" type="button">📍 模型选点</button>
-            <button id="saveNoteBtn" class="btn primary compact" type="submit">保存批注</button>
-          </div>
-        </form>
-
+      <div id="inspPanel-notes" class="insp-panel" role="tabpanel" aria-labelledby="tab-notes">
         <div class="notes-toolbar">
-          <span id="notesSummaryText" style="font-size:0.76rem;color:var(--muted);">点击批注坐标可飞回视角</span>
-          <div style="display:inline-flex;gap:0.28rem;">
-            <button id="copyOpenNotesBtn" class="btn primary compact" type="button" title="一键复制全部批注（含三维毫米坐标与零件名）粘贴给 AI">📋 复制给 AI</button>
+          <button id="newNoteBtn" class="primary" data-icon="plus" aria-controls="noteForm" aria-expanded="false">新建</button>
+          <button id="copyOpenNotesBtn" data-icon="copy" title="复制未解决批注给 AI">AI <span id="openCount">0</span></button>
+          <div class="notes-filter-inline">
+            <select id="statusFilter" aria-label="状态">
+              <option value="open">未解决</option><option value="all">全部</option>
+            </select>
+            <div class="kind-seg" role="group" aria-label="类型">
+              <button data-note-filter="all" aria-pressed="true" title="全部">全</button>
+              <button data-note-filter="pin" aria-pressed="false" data-icon="pin" aria-label="标点" title="仅标点"></button>
+              <button data-note-filter="sketch" aria-pressed="false" data-icon="pen" aria-label="笔绘" title="仅笔绘"></button>
+            </div>
           </div>
         </div>
-
+        <form id="noteForm" class="composer-box scroller" hidden>
+          <div id="draftPinBanner" class="draft-info" hidden>
+            <div><strong id="draftPinCoords"></strong><p id="draftPinPart"></p></div>
+            <button id="clearDraftPinBtn" type="button" data-icon="close" aria-label="清除选点" title="清除"></button>
+          </div>
+          <div id="draftSketchBanner" class="draft-info" hidden>
+            <div><strong id="draftSketchTitle"></strong><p id="draftSketchMeta"></p></div>
+            <button id="clearDraftSketchBtn" type="button" data-icon="trash" aria-label="清空草图" title="清空"></button>
+          </div>
+          <textarea id="noteInput" rows="3" aria-label="批注" maxlength="2000"></textarea>
+          <div class="composer-actions">
+            <select id="tagSelector" aria-label="标签"></select>
+            <button id="cancelNoteBtn" type="button">取消</button>
+            <button id="saveNoteBtn" class="primary" type="submit">保存</button>
+          </div>
+        </form>
         <ol id="notesList" class="notes-list scroller"></ol>
       </div>
 
-      <!-- Tab 2: Parts Visibility Tree -->
-      <div id="inspPanel-parts" class="insp-panel" hidden>
-        <div class="parts-toolbar">
-          <span style="font-size:0.76rem;color:var(--muted);">可隐藏外部零件检查内部结构</span>
-          <button id="showAllPartsBtn" class="btn compact" type="button">全部显示</button>
-        </div>
+      <div id="inspPanel-parts" class="insp-panel" role="tabpanel" aria-labelledby="tab-parts" hidden>
+        <search class="parts-toolbar">
+          <label class="search-box" data-icon="search">
+            <input id="partSearch" type="search" placeholder="筛选零件…" aria-label="筛选零件">
+          </label>
+          <button id="showAllPartsBtn" title="全部显示">重置</button>
+        </search>
         <ul id="partsList" class="parts-list scroller"></ul>
       </div>
 
-      <!-- Tab 3: Static Rendered Previews -->
-      <div id="inspPanel-previews" class="insp-panel" hidden>
+      <div role="tabpanel" aria-labelledby="tab-previews" id="inspPanel-previews" class="insp-panel" hidden>
         <div id="previewsGrid" class="previews-grid scroller"></div>
       </div>
     </aside>
   </div>
 
-  <!-- LAN Connection Info Dialog (Light-Dismiss) -->
+  <dialog id="helpDialog" class="modal-dialog" closedby="any" aria-labelledby="helpTitle">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h1 id="helpTitle">快捷键</h1>
+        <button data-icon="close" aria-label="关闭" data-close-dialog autofocus></button>
+      </div>
+      <dl class="key-list">
+        <dt>浏览 / 标点 / 笔绘 / 测距</dt><dd><kbd>V</kbd><kbd>P</kbd><kbd>S</kbd><kbd>M</kbd></dd>
+        <dt>等轴 / 前 / 右 / 顶 / 后 / 底</dt><dd><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><kbd>5</kbd><kbd>6</kbd></dd>
+        <dt>居中适配</dt><dd><kbd>F</kbd></dd>
+        <dt>项目 / 检查器</dt><dd><kbd>[</kbd><kbd>]</kbd></dd>
+        <dt>重新扫描</dt><dd><kbd>R</kbd></dd>
+        <dt>保存</dt><dd><kbd>⌘</kbd><kbd>↵</kbd></dd>
+        <dt>取消 / 关闭</dt><dd><kbd>Esc</kbd></dd>
+      </dl>
+    </div>
+  </dialog>
+
+  <dialog id="gateDialog" class="modal-dialog" closedby="any" aria-labelledby="gateTitle">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h1 id="gateTitle">门禁报告</h1>
+        <button data-icon="close" aria-label="关闭" data-close-dialog autofocus></button>
+      </div>
+      <div id="gateDetails"></div>
+    </div>
+  </dialog>
+
   <dialog id="lanDialog" class="modal-dialog" closedby="any" aria-labelledby="lanDialogTitle">
     <div class="dialog-inner">
       <div class="dialog-head">
-        <h2 id="lanDialogTitle">局域网访问地址（iPad / 手机）</h2>
-        <button class="btn compact" type="button" data-close-dialog>关闭</button>
+        <h1 id="lanDialogTitle">局域网</h1>
+        <button data-icon="close" aria-label="关闭" data-close-dialog></button>
       </div>
-      <p style="font-size:0.83rem;color:var(--muted);">
-        确保 iPad mini / 手机与当前 MacBook 处于同一 Wi-Fi（或 Tailscale 组网），在 Safari 打开下方任意地址即可直接审阅 3D 模型并保存批注：
-      </p>
       <ul id="lanUrlList" class="lan-url-list"></ul>
-      <p id="lanConverterStatus" style="font-size:0.78rem;color:var(--muted);"></p>
+      <p id="lanConverterStatus" class="muted"></p>
     </div>
   </dialog>
 
-  <!-- HTTP LAN iPad Safari Clipboard Fallback Dialog -->
   <dialog id="copyFallbackDialog" class="modal-dialog" closedby="any" aria-labelledby="copyFallbackTitle">
     <div class="dialog-inner">
       <div class="dialog-head">
-        <h2 id="copyFallbackTitle">手动全选复制给 AI</h2>
-        <button class="btn compact" type="button" data-close-dialog>关闭</button>
+        <h1 id="copyFallbackTitle">复制内容</h1>
+        <button data-icon="close" aria-label="关闭" data-close-dialog></button>
       </div>
-      <p style="font-size:0.8rem;color:var(--muted);">当前浏览器限制自动写入剪贴板，请直接点击文本框全选复制：</p>
-      <textarea id="copyFallbackText" class="note-textarea" rows="8" readonly></textarea>
+      <textarea id="copyFallbackText" class="note-textarea" rows="8" aria-label="待复制内容" readonly></textarea>
     </div>
   </dialog>
 
-  <!-- Bambu Slicer Plate Rendered Preview Dialog (Light-Dismiss) -->
   <dialog id="plateImgDialog" class="modal-dialog modal-wide" closedby="any" aria-labelledby="plateImgDialogTitle">
     <div class="dialog-inner">
       <div class="dialog-head">
-        <h2 id="plateImgDialogTitle">切片摆盘预览图</h2>
-        <button class="btn compact" type="button" data-close-dialog>关闭</button>
+        <h1 id="plateImgDialogTitle">摆盘预览</h1>
+        <button data-icon="close" aria-label="关闭" data-close-dialog></button>
       </div>
       <div id="plateImgGrid" class="plate-img-grid"></div>
+    </div>
+  </dialog>
+
+  <dialog id="sketchLightboxDialog" class="modal-dialog sketch-lightbox-dialog" closedby="any" aria-labelledby="sketchLightboxTitle">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h1 id="sketchLightboxTitle">草图</h1>
+        <button data-icon="close" aria-label="关闭" data-close-dialog autofocus></button>
+      </div>
+      <div class="sketch-lightbox-img-wrap">
+        <img id="sketchLightboxImg" alt="草图高清预览">
+      </div>
+      <div id="sketchLightboxMeta" class="sketch-lightbox-meta"></div>
+      <div class="sketch-lightbox-actions">
+        <button id="sketchLightboxJumpBtn" class="btn compact" type="button" data-icon="target">视角</button>
+        <button id="sketchLightboxCopyBtn" class="btn primary" type="button" data-icon="copy">复制 AI</button>
+        <a id="sketchLightboxDownloadBtn" class="btn compact" href="#" download data-icon="download">PNG</a>
+      </div>
     </div>
   </dialog>
 
